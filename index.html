@@ -28,7 +28,7 @@
     border-radius: 10px;
     resize: vertical;
   }
-  .buttons { display: flex; gap: 12px; margin: 12px 0 20px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 20px; }
   button {
     font-size: 1.4rem;
     font-weight: bold;
@@ -38,6 +38,7 @@
     cursor: pointer;
   }
   #sortBtn { background: #1565c0; color: #fff; flex: 1; }
+  #singlesBtn { background: #6a1b9a; color: #fff; flex: 1; white-space: nowrap; }
   #clearBtn { background: #d5d8de; color: #1b1d21; }
 
   .summary {
@@ -60,10 +61,17 @@
   }
   .order-head .small { font-size: 1.1rem; font-weight: normal; opacity: 0.95; }
   .group-head {
-    background: #e9ebef;
-    padding: 8px 16px;
-    font-size: 1rem; font-weight: bold;
-    border-top: 1px solid #d0d3d9;
+    background: #dfe3ea;
+    padding: 12px 16px;
+    border-top: 3px solid #b8bcc4;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px;
+  }
+  .group-head .gh-name { font-size: 1.5rem; font-weight: bold; }
+  .group-head .gh-box { font-size: 1.2rem; font-weight: bold; }
+  .boxcode {
+    display: inline-block; font-size: 2.2rem; font-weight: 900; line-height: 1.1;
+    background: #fff; border: 3px solid #1b1d21; border-radius: 10px; padding: 2px 12px;
+    vertical-align: middle;
   }
   .card { display: flex; align-items: center; gap: 16px; padding: 12px 16px;
           border-top: 1px solid #eceef1; }
@@ -79,6 +87,25 @@
   }
   .thumb { cursor: pointer; }
   .title { font-size: 1.15rem; line-height: 1.35; }
+  .price { display: block; font-size: 0.85rem; color: #777; margin-top: 2px; }
+
+  /* Singles mode: one card per row, box + spot are the biggest things */
+  .card.single { flex-direction: column; align-items: stretch; gap: 10px; }
+  .single-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .single-top .pos {
+    min-width: 48px; height: 48px; border-radius: 24px; padding: 0 8px;
+    background: #37474f; color: #fff; font-size: 1.3rem; font-weight: bold;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .single-top .who { font-size: 1.4rem; font-weight: bold; flex: 1; min-width: 140px; }
+  .single-top .who .ord { display: block; font-size: 0.85rem; font-weight: normal; color: #666; }
+  .single-top .loc { display: flex; align-items: center; gap: 6px; }
+  .single-top .loc-lbl { font-size: 1rem; font-weight: bold; color: #555; }
+  .single-top .loc b {
+    font-size: 2.6rem; font-weight: 900; line-height: 1.1;
+    background: #fff4c2; border-radius: 10px; padding: 2px 12px;
+  }
+  .single-body { display: flex; align-items: center; gap: 16px; }
   a.title { color: #0d47a1; text-decoration: none; display: block; padding: 4px 0; }
   a.title .ebay {
     display: inline-block; margin-top: 6px;
@@ -136,6 +163,13 @@
     position: absolute; top: 12px; right: 16px;
     color: #fff; font-size: 1rem; opacity: 0.8;
   }
+  #loadedMsg {
+    display: none; margin-top: 12px; padding: 14px 18px; border-radius: 12px;
+    font-size: 1.2rem; font-weight: bold;
+    background: #e8f5e9; color: #1b5e20; border: 3px solid #2e7d32;
+  }
+  #loadedMsg.warn { background: #fff3e0; color: #8a4b00; border-color: #ef6c00; }
+  .note a { color: #0d47a1; }
   .empty { color: #777; padding: 14px 16px; }
   .note { color: #555; font-size: 0.9rem; }
 </style>
@@ -145,8 +179,10 @@
   <h1>Lot List Sorter</h1>
   <textarea id="input" placeholder="Paste the copied eBay lot list here..."
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="loadedMsg"></div>
   <div class="buttons">
-    <button id="sortBtn">Sort</button>
+    <button id="sortBtn">Lot Lists</button>
+    <button id="singlesBtn">Singles</button>
     <button id="clearBtn">Clear</button>
   </div>
   <div id="results"></div>
@@ -156,7 +192,8 @@
     <button id="copyMissingBtn" type="button">Copy missing list</button>
     <span id="copyMsg"></span>
   </section>
-  <p class="note">Nothing is saved or sent anywhere. The only internet use is loading card pictures from eBay (and opening eBay when you tap a card title). Closing this page erases everything.</p>
+  <p class="note">Nothing is saved or sent anywhere. The only internet use is loading card pictures from eBay (and opening eBay when you tap a card title). Closing this page erases everything.
+    <a href="setup.html">Set up the one-tap eBay button</a></p>
 </div>
 <div id="overlay"><span class="hint">Tap to close &#x2715;</span><img alt=""></div>
 
@@ -168,10 +205,14 @@ const ORDER_RE = /^(?:order\s*(?:number|no\.?|#)?\s*:?\s*#?\s*)?(\d{2}-\d{5}-\d{
 // Lines that are never a card title
 const NOISE_RE = /^(qty|quantity|item\s*(id|#|number)|price|custom label|sold|ship|\$|x\s*\d+$|\d+$)/i;
 
+// "Sold for: $5.50" (a card's sale price)
+const PRICE_RE = /sold\s*for\s*:?\s*(?:US\s*)?\$\s*([\d,]+(?:\.\d{1,2})?)/i;
+
 function parseText(text) {
   const orders = [];
   const allCards = [];   // every card, in the order it appears in the paste
   const byNumber = {};
+  const events = [];     // cards and prices in paste order, paired up afterwards
   let current = null;
   let recent = [];   // lines seen since the last SKU (the title is the last useful one)
 
@@ -192,6 +233,9 @@ function parseText(text) {
     const orderMatch = line.match(ORDER_RE);
     if (orderMatch) { startOrder(orderMatch[1]); continue; }
 
+    const priceMatch = line.match(PRICE_RE);
+    if (priceMatch) events.push({ price: "$" + priceMatch[1] });
+
     const skuMatch = line.match(/SKU\s*:\s*(.*)$/i);
     if (skuMatch) {
       if (!current) startOrder(null);
@@ -200,6 +244,7 @@ function parseText(text) {
       card.title = sameLineTitle || findTitle(recent) || "(no title found)";
       current.cards.push(card);
       allCards.push(card);
+      events.push({ card });
       recent = [];
       continue;
     }
@@ -208,7 +253,29 @@ function parseText(text) {
     // to find the title. It is never shown.
     recent.push(line);
   }
+  attachPrices(events);
   return { orders, allCards };
+}
+
+// Pair each card with its "Sold for" price. If the first price comes before the
+// first SKU, each price belongs to the SKU after it; otherwise to the SKU before it.
+function attachPrices(events) {
+  const firstPrice = events.findIndex(e => e.price);
+  const firstCard = events.findIndex(e => e.card);
+  if (firstPrice === -1 || firstCard === -1) return;
+  if (firstPrice < firstCard) {
+    let pending = "";
+    for (const e of events) {
+      if (e.price) pending = e.price;
+      else { if (pending) e.card.price = pending; pending = ""; }
+    }
+  } else {
+    let last = null;
+    for (const e of events) {
+      if (e.card) last = e.card;
+      else if (last && !last.price) last.price = e.price;
+    }
+  }
 }
 
 function findTitle(lines) {
@@ -324,6 +391,8 @@ function readHtml(html) {
   let n;
   while ((n = walker.nextNode())) {
     if (n.nodeType === 3) {
+      // Skip code hidden in the page (a whole eBay page has scripts that repeat the SKUs)
+      if (n.parentElement && /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(n.parentElement.tagName)) continue;
       const frag = n.nodeValue.replace(/\s+/g, " ").trim();
       if (frag) { textNodes.push({ start: text.length + 1, node: n }); text += " " + frag; }
     } else if (n.tagName === "IMG") {
@@ -469,13 +538,42 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+let mode = "lots";   // "lots" (sorted by order) or "singles" (pasted order)
+
+// A stable name for each card, so "Missing" marks survive tapping Lot Lists / Singles again
+function assignKeys(orders) {
+  orders.forEach((order, i) => {
+    const seen = {};
+    for (const c of order.cards) {
+      const base = (order.num || "order" + i) + "|" + c.sku;
+      seen[base] = (seen[base] || 0) + 1;
+      c.key = base + "|" + seen[base];
+      c.last5 = order.num ? "#" + order.num.slice(-5) : "(no order number)";
+    }
+  });
+}
+
+const NO_SKU = '<div class="tile">No SKU lines found. Make sure the pasted text contains lines starting with "SKU:".</div>';
+
+function groupHeadHtml(c) {
+  return `<div class="group-head"><span class="gh-name">${esc(c.name)}</span>
+    <span class="gh-box">${c.box ? 'Box <span class="boxcode">' + esc(c.box) + "</span>" : "No box"}</span></div>`;
+}
+
+function missingTileHtml() {
+  return `<div class="tile missing-tile"><div class="num" id="missingCount">0</div><div class="lbl">Missing</div>
+      <button class="view-toggle small-toggle" type="button">Show missing only</button></div>`;
+}
+
 function render(orders) {
+  mode = "lots";
   const out = document.getElementById("results");
   if (orders.length === 0) {
-    out.innerHTML = '<div class="tile">No SKU lines found. Make sure the pasted text contains lines starting with "SKU:".</div>';
+    out.innerHTML = NO_SKU;
     updateMissingReport();
     return;
   }
+  assignKeys(orders);
 
   let totalCards = 0, before = 0, after = 0;
   let html = "";
@@ -490,14 +588,7 @@ function render(orders) {
     const color = COLORS[i % COLORS.length];
     const last5 = order.num ? "#" + order.num.slice(-5) : "(no order number)";
 
-    // A stable name for each card, so "Missing" marks survive tapping Sort again
-    const seen = {};
-    for (const c of order.cards) {
-      const base = (order.num || "order" + i) + "|" + c.sku;
-      seen[base] = (seen[base] || 0) + 1;
-      c.key = base + "|" + seen[base];
-    }
-    for (const c of sorted) shownCards.push({ card: c, orderNo: i + 1, last5, color });
+    for (const c of sorted) shownCards.push({ card: c, orderNo: i + 1, label: "Order " + (i + 1), last5, color });
     html += `<section class="order" style="--c:${color}">
       <div class="order-head">
         <span>Order ${i + 1}</span>
@@ -509,7 +600,7 @@ function render(orders) {
     for (const c of sorted) {
       const group = c.name + "|" + (c.box || "");
       if (group !== lastGroup) {
-        html += `<div class="group-head">${esc(c.name)} &mdash; ${c.box ? "Box " + esc(c.box) : "No box"}</div>`;
+        html += groupHeadHtml(c);
         lastGroup = group;
       }
       html += cardHtml(c, "");
@@ -525,8 +616,7 @@ function render(orders) {
     <div class="tile"><div class="num">${totalCards}</div><div class="lbl">Total cards</div></div>
     <div class="tile"><div class="num">${before}</div><div class="lbl">Box switches (eBay order)</div></div>
     <div class="tile"><div class="num">${after}</div><div class="lbl">Box switches (sorted)</div></div>
-    <div class="tile missing-tile"><div class="num" id="missingCount">0</div><div class="lbl">Missing</div>
-      <button class="view-toggle small-toggle" type="button">Show missing only</button></div>
+    ${missingTileHtml()}
   </div>
   <div class="view-bar"><button class="view-toggle" type="button">Show missing only</button></div>`;
 
@@ -535,20 +625,74 @@ function render(orders) {
   updateMissingReport();
 }
 
-// One card row. orderTag is only used in the "missing only" view.
-function cardHtml(c, orderTag) {
-  const pic = c.img
+// ---------- Singles mode: pasted order, no sorting ----------
+
+function renderSingles(orders, allCards) {
+  mode = "singles";
+  const out = document.getElementById("results");
+  if (allCards.length === 0) {
+    out.innerHTML = NO_SKU;
+    updateMissingReport();
+    return;
+  }
+  assignKeys(orders);
+  let html = `<section class="order" style="--c:#37474f">
+    <div class="order-head"><span>Singles</span>
+      <span class="small">in pasted order &middot; ${allCards.length} card${allCards.length === 1 ? "" : "s"}</span></div>`;
+  allCards.forEach((c, i) => {
+    shownCards.push({ card: c, pos: i + 1, label: "Card " + (i + 1), last5: c.last5 });
+    html += singleHtml(c, i + 1);
+  });
+  html += `</section>`;
+
+  const summary = `<div class="summary">
+    <div class="tile"><div class="num">${allCards.length}</div><div class="lbl">Cards</div></div>
+    ${missingTileHtml()}
+  </div>
+  <div class="view-bar"><button class="view-toggle" type="button">Show missing only</button></div>`;
+
+  missingOnly = false;
+  out.innerHTML = summary + `<div id="ordersView">${html}</div><div id="missingView"></div>`;
+  updateMissingReport();
+}
+
+// One singles card: number, consignor, BIG box + spot on top; picture, title, button below.
+function singleHtml(c, pos) {
+  const isMissing = missing.has(c.key);
+  return `<div class="card single${isMissing ? " missing" : ""}" data-key="${esc(c.key)}">
+    <div class="single-top">
+      <span class="pos">${pos}</span>
+      <span class="who">${esc(c.name)}<span class="ord">Order ${esc(c.last5)}</span></span>
+      <span class="loc"><span class="loc-lbl">Box</span><b>${c.box ? esc(c.box) : "&mdash;"}</b></span>
+      <span class="loc"><span class="loc-lbl">Spot</span><b>${c.spot ? esc(c.spot) : "&mdash;"}</b></span>
+    </div>
+    <div class="single-body">${picHtml(c)}${linkHtml(c)}
+      <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>
+  </div>`;
+}
+
+function picHtml(c) {
+  return c.img
     ? `<img class="thumb" src="${esc(c.img)}" data-big="${esc(c.imgBig)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
     : "";
+}
+
+function linkHtml(c) {
   // Listing link if we found one, otherwise an eBay search for the card title
   const searchFor = c.title !== "(no title found)" ? c.title : c.sku;
   const href = c.link || "https://www.ebay.com/sch/i.html?_nkw=" + encodeURIComponent(searchFor);
   const label = c.link ? "View on eBay" : "Search on eBay";
-  const link = `<a class="title" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(c.title)}<br><span class="ebay">${label} &#8599;</span></a>`;
+  const price = c.price ? `<span class="price">Sold for ${esc(c.price)}</span>` : "<br>";
+  return `<a class="title" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(c.title)}${price}<span class="ebay">${label} &#8599;</span></a>`;
+}
+
+// One card row. orderTag is only used in the "missing only" view.
+function cardHtml(c, orderTag) {
+  const link = linkHtml(c);
   const title = orderTag ? `<div class="title">${orderTag}${link}</div>` : link;
   const isMissing = missing.has(c.key);
   return `<div class="card${isMissing ? " missing" : ""}" data-key="${esc(c.key)}"><div class="spot">${c.spot ? esc(c.spot) : "&mdash;"}</div>
-           ${pic}${title}
+           ${picHtml(c)}${title}
            <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>`;
 }
 
@@ -559,6 +703,14 @@ let missingOnly = false;
 function renderMissingView() {
   const view = document.getElementById("missingView");
   if (!view) return;
+  if (mode === "singles") {
+    const list = missingList();   // already in pasted order
+    if (list.length === 0) { view.innerHTML = `<div class="all-found">No missing cards &#127881;</div>`; return; }
+    view.innerHTML = `<section class="order" style="--c:#c62828">
+      <div class="order-head"><span>Missing cards</span><span class="small">${list.length} &middot; in pasted order</span></div>`
+      + list.map(s => singleHtml(s.card, s.pos)).join("") + `</section>`;
+    return;
+  }
   const list = missingList().slice().sort((a, b) => compareCards(a.card, b.card) || a.orderNo - b.orderNo);
   if (list.length === 0) {
     view.innerHTML = `<div class="all-found">No missing cards &#127881;</div>`;
@@ -571,7 +723,7 @@ function renderMissingView() {
     const c = s.card;
     const group = c.name + "|" + (c.box || "");
     if (group !== lastGroup) {
-      html += `<div class="group-head">${esc(c.name)} &mdash; ${c.box ? "Box " + esc(c.box) : "No box"}</div>`;
+      html += groupHeadHtml(c);
       lastGroup = group;
     }
     const tag = `<span class="order-tag" style="background:${s.color}">Order ${s.orderNo} &middot; ${esc(s.last5)}</span>`;
@@ -605,7 +757,7 @@ function missingList() {
 
 function missingLine(s) {
   const c = s.card;
-  return `Order ${s.orderNo} (${s.last5}) - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"} - ${c.title}`;
+  return `${s.label} (${s.last5}) - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"} - ${c.title}`;
 }
 
 function missingText() {
@@ -620,7 +772,7 @@ function updateMissingReport() {
   const report = document.getElementById("missingReport");
   report.style.display = shownCards.length ? "block" : "none";
   document.getElementById("missingItems").innerHTML = list.length
-    ? list.map(s => `<li><b>Order ${s.orderNo}</b> (${esc(s.last5)}) &middot; ${esc(s.card.name)} &middot;
+    ? list.map(s => `<li><b>${esc(s.label)}</b> (${esc(s.last5)}) &middot; ${esc(s.card.name)} &middot;
         ${s.card.box ? "Box " + esc(s.card.box) : "No box"} &middot; Spot <b>${esc(s.card.spot || "none")}</b><br>${esc(s.card.title)}</li>`).join("")
     : `<li class="none">No cards marked missing.</li>`;
 }
@@ -678,15 +830,23 @@ input.addEventListener("input", () => {
   if (!input.value.trim()) pastedHtml = "";
 });
 
-document.getElementById("sortBtn").addEventListener("click", () => {
-  const { orders, allCards } = parseText(input.value);
-  try { attachFromHtml(allCards, pastedHtml); } catch (err) { /* no pictures/links, that's fine */ }
+function readPaste() {
+  const parsed = parseText(input.value);
+  try { attachFromHtml(parsed.allCards, pastedHtml); } catch (err) { /* no pictures/links, that's fine */ }
   shownCards = [];
-  render(orders);
+  return parsed;
+}
+document.getElementById("sortBtn").addEventListener("click", () => {
+  render(readPaste().orders);
+});
+document.getElementById("singlesBtn").addEventListener("click", () => {
+  const { orders, allCards } = readPaste();
+  renderSingles(orders, allCards);
 });
 document.getElementById("clearBtn").addEventListener("click", () => {
   input.value = "";
   pastedHtml = "";
+  document.getElementById("loadedMsg").style.display = "none";
   missing = new Set();
   shownCards = [];
   document.getElementById("results").innerHTML = "";
@@ -702,6 +862,31 @@ document.getElementById("results").addEventListener("click", e => {
   }
 });
 document.getElementById("copyMissingBtn").addEventListener("click", copyMissing);
+
+// ---------- One-tap eBay bookmarklet ----------
+// The bookmarklet opens this page from eBay's "Get labels in bulk" page.
+// We say "ready" (only eBay can hear it), then eBay's tab sends the page's
+// HTML + text. Messages from anywhere other than eBay are ignored.
+const EBAY = "https://www.ebay.com";
+
+window.addEventListener("message", e => {
+  if (e.origin !== EBAY || !window.opener || e.source !== window.opener) return;
+  const d = e.data;
+  if (!d || typeof d.t !== "string" || typeof d.h !== "string") return;
+  input.value = d.t;
+  pastedHtml = d.h;
+  const n = parseText(d.t).allCards.length;
+  const msg = document.getElementById("loadedMsg");
+  msg.style.display = "block";
+  msg.classList.toggle("warn", n === 0);
+  msg.textContent = n
+    ? `Loaded ${n} card${n === 1 ? "" : "s"} from eBay. Tap Lot Lists or Singles.`
+    : "Got the eBay page, but found no cards on it. Wait for the list to finish loading on eBay, then tap the bookmark again.";
+});
+
+if (window.opener) {
+  try { window.opener.postMessage("ready", EBAY); } catch (err) { /* not opened from eBay */ }
+}
 
 // ---------- Tap a picture to enlarge ----------
 
