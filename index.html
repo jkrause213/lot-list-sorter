@@ -80,6 +80,14 @@
     font-size: 2.2rem; font-weight: bold;
     background: #fff4c2; border-radius: 10px; padding: 4px 8px;
   }
+  .fp-badge {
+    display: inline-block; flex-shrink: 0;
+    background: #6a1b9a; color: #fff; font-weight: 900;
+    font-size: 1.3rem; line-height: 1; letter-spacing: 1px;
+    padding: 8px 10px; border-radius: 8px; border: 3px solid #f9a825;
+  }
+  .single-top .fp-badge { font-size: 2rem; padding: 8px 14px; }
+  .spot-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; flex-shrink: 0; }
   .thumb {
     width: 130px; height: 130px; flex-shrink: 0;
     object-fit: contain;
@@ -291,6 +299,10 @@ function cleanName(parts) {
     .replace(/\s+/g, " ").trim();
 }
 
+// Fixed price: the tag segment (right before the box) is "FP" or ends with "FP",
+// like "GTCFP". Letters "fp" inside a name never count, only this tag segment.
+function isFpTag(seg) { return /^[a-z]{0,6}fp$/i.test(seg || ""); }
+
 // SKU: consignorID _ name parts _ TAG _ BOX _ [2-letter code] _ SPOT
 // Every SKU becomes a card. If no box can be found, box is null ("No box").
 function parseSku(sku) {
@@ -308,13 +320,14 @@ function parseSku(sku) {
     if (boxIdx !== -1 && betweenOk) {
       const nameParts = t.slice(1, boxIdx);
       let tag = "";
-      if (nameParts.length > 1 && /^[A-Z]{1,4}$/.test(nameParts[nameParts.length - 1])) {
-        tag = nameParts.pop();
+      const last = nameParts[nameParts.length - 1];
+      if (nameParts.length > 1 && (/^[A-Z]{1,4}$/.test(last) || isFpTag(last))) {
+        tag = nameParts.pop().toUpperCase();
       }
       const name = cleanName(nameParts);
       if (name) {
         const spot = t[t.length - 1];
-        return { sku, name, tag, box: t[boxIdx].toUpperCase(), spot, spotNum: parseInt(spot, 10) };
+        return { sku, name, tag, fp: isFpTag(tag), box: t[boxIdx].toUpperCase(), spot, spotNum: parseInt(spot, 10) };
       }
     }
   }
@@ -325,9 +338,14 @@ function parseSku(sku) {
   let spot = "";
   if (parts.length > 1 && /^\d{1,4}$/.test(parts[parts.length - 1])) spot = parts.pop();
   parts = parts.filter(p => !/^\d+$/.test(p));
-  if (parts.length > 1 && /^[A-Z]{1,4}$/.test(parts[parts.length - 1])) parts.pop(); // drop tag
+  let fp = false, tag = "";
+  const lastPart = parts[parts.length - 1];
+  if (parts.length > 1 && (/^[A-Z]{1,4}$/.test(lastPart) || isFpTag(lastPart))) { // drop tag
+    tag = parts.pop().toUpperCase();
+    fp = isFpTag(tag);
+  }
   const name = cleanName(parts) || sku || "(unknown)";
-  return { sku, name, tag: "", box: null, spot, spotNum: spot ? parseInt(spot, 10) : null };
+  return { sku, name, tag: fp ? tag : "", fp, box: null, spot, spotNum: spot ? parseInt(spot, 10) : null };
 }
 
 // ---------- Card pictures (from the HTML version of the paste) ----------
@@ -664,12 +682,14 @@ function singleHtml(c, pos) {
       <span class="pos">${pos}</span>
       <span class="who">${esc(c.name)}<span class="ord">Order ${esc(c.last5)}</span></span>
       <span class="loc"><span class="loc-lbl">Box</span><b>${c.box ? esc(c.box) : "&mdash;"}</b></span>
-      <span class="loc"><span class="loc-lbl">Spot</span><b>${c.spot ? esc(c.spot) : "&mdash;"}</b></span>
+      <span class="loc"><span class="loc-lbl">Spot</span><b>${c.spot ? esc(c.spot) : "&mdash;"}</b></span>${c.fp ? fpBadge() : ""}
     </div>
     <div class="single-body">${picHtml(c)}${linkHtml(c)}
       <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>
   </div>`;
 }
+
+function fpBadge() { return `<span class="fp-badge" title="Fixed price">FP</span>`; }
 
 function picHtml(c) {
   return c.img
@@ -691,7 +711,7 @@ function cardHtml(c, orderTag) {
   const link = linkHtml(c);
   const title = orderTag ? `<div class="title">${orderTag}${link}</div>` : link;
   const isMissing = missing.has(c.key);
-  return `<div class="card${isMissing ? " missing" : ""}" data-key="${esc(c.key)}"><div class="spot">${c.spot ? esc(c.spot) : "&mdash;"}</div>
+  return `<div class="card${isMissing ? " missing" : ""}" data-key="${esc(c.key)}">${c.fp ? '<div class="spot-wrap">' : ""}<div class="spot">${c.spot ? esc(c.spot) : "&mdash;"}</div>${c.fp ? fpBadge() + "</div>" : ""}
            ${picHtml(c)}${title}
            <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>`;
 }
@@ -757,7 +777,7 @@ function missingList() {
 
 function missingLine(s) {
   const c = s.card;
-  return `${s.label} (${s.last5}) - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"} - ${c.title}`;
+  return `${s.label} (${s.last5}) - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"}${c.fp ? " (FP)" : ""} - ${c.title}`;
 }
 
 function missingText() {
@@ -773,7 +793,7 @@ function updateMissingReport() {
   report.style.display = shownCards.length ? "block" : "none";
   document.getElementById("missingItems").innerHTML = list.length
     ? list.map(s => `<li><b>${esc(s.label)}</b> (${esc(s.last5)}) &middot; ${esc(s.card.name)} &middot;
-        ${s.card.box ? "Box " + esc(s.card.box) : "No box"} &middot; Spot <b>${esc(s.card.spot || "none")}</b><br>${esc(s.card.title)}</li>`).join("")
+        ${s.card.box ? "Box " + esc(s.card.box) : "No box"} &middot; Spot <b>${esc(s.card.spot || "none")}${s.card.fp ? " (FP)" : ""}</b><br>${esc(s.card.title)}</li>`).join("")
     : `<li class="none">No cards marked missing.</li>`;
 }
 
