@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Safety lock: the page may only load pictures from eBay's image server. Nothing else can go out. -->
+<!-- Safety lock: the page may only load pictures from eBay's image server and talk to the
+     team's Google Sheet web app (script.google.com, which answers from script.googleusercontent.com).
+     Nothing else can go out. -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://*.ebayimg.com">
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://*.ebayimg.com; connect-src https://script.google.com https://script.googleusercontent.com">
 <meta name="referrer" content="no-referrer">
 <title>Lot List Sorter</title>
 <style>
@@ -39,7 +41,112 @@
   }
   #sortBtn { background: #1565c0; color: #fff; flex: 1; }
   #singlesBtn { background: #6a1b9a; color: #fff; flex: 1; white-space: nowrap; }
+  #shipBtn { background: #00695c; color: #fff; flex: 1; white-space: nowrap; }
   #clearBtn { background: #d5d8de; color: #1b1d21; }
+
+  /* Shipping mode: big picture, title, big price; small storage note on the right. */
+  /* Card = big content on the left, small storage note in the white space on the right */
+  .ship-card {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px;
+    padding: 16px; border-top: 1px solid #eceef1;
+  }
+  .ship-main { min-width: 0; }
+  .ship-price-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+  .ship-pic {
+    display: block; width: 100%; max-width: 560px; height: 420px; margin: 0 0 12px;
+    object-fit: contain; cursor: pointer;
+    background: #f4f5f7; border-radius: 10px; border: 1px solid #dcdfe4;
+  }
+  .ship-card a.title { font-size: 1.25rem; }
+  .ship-price {
+    display: inline-block;
+    font-size: 2.4rem; font-weight: 900; line-height: 1.2;
+    padding: 4px 14px; border-radius: 10px;
+  }
+  .ship-price.none { font-size: 1.3rem; font-weight: bold; color: #777; }
+  .ship-total {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding: 16px; border-top: 3px solid #b8bcc4; background: #f7f8fa;
+  }
+  .ship-total .lbl { font-size: 1.5rem; font-weight: bold; }
+  .ship-total .note { width: 100%; }
+  .tier-1 { background: #fff176; color: #1b1d21; }
+  .tier-2 { background: #ffa726; color: #1b1d21; }
+  .tier-3 { background: #d50000; color: #fff; }
+  .high-tag {
+    display: inline-block; vertical-align: middle;
+    background: #d50000; color: #fff; font-size: 1.1rem; font-weight: 900; letter-spacing: 1px;
+    padding: 6px 10px; border-radius: 8px; border: 3px solid #1b1d21;
+  }
+  .prio-tag {
+    display: inline-block; vertical-align: middle;
+    background: #e3f2fd; color: #0d47a1; font-size: 1.05rem; font-weight: 900; line-height: 1.25;
+    padding: 6px 8px; border-radius: 8px; border: 3px solid #0d47a1;
+    max-width: 200px;   /* wraps to 2 lines so it stays right next to the price */
+  }
+  .tile.tier-1 .lbl, .tile.tier-2 .lbl { color: #1b1d21; }
+  .tile.tier-3 .lbl { color: #fff; }
+  .ship-to {
+    width: 100%; margin-top: 6px;
+    background: #fff; color: #1b1d21; border-radius: 10px; padding: 10px 14px;
+    font-size: 1.15rem; font-weight: normal; line-height: 1.4;
+  }
+  .ship-to b { font-size: 1.3rem; }
+  .ship-to .st-lbl {
+    display: block; font-size: 0.8rem; font-weight: bold; color: #666;
+    text-transform: uppercase; letter-spacing: 1px;
+  }
+  .ship-to.none { font-size: 1rem; color: #777; font-style: italic; }
+  /* About twice the old size; box code and spot are the darkest, boldest parts */
+  .ship-loc {
+    display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+    text-align: right; font-size: 1.2rem; line-height: 1.25; color: #6b7079;
+    max-width: 210px; overflow-wrap: anywhere; padding-top: 4px;
+  }
+  .ship-loc .loc-v { font-size: 1.5rem; font-weight: 900; color: #37474f; }
+  .ship-loc .loc-k { font-size: 0.95rem; font-weight: bold; color: #8a8f98; margin-right: 4px; }
+  /* Phones: not enough room on the right, so the note goes under the card */
+  @media (max-width: 480px) {
+    .ship-card { grid-template-columns: 1fr; gap: 8px; }
+    .ship-loc { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 2px 14px; text-align: left; max-width: none; }
+  }
+  .fp-small {
+    display: inline-block; padding: 1px 8px; border-radius: 6px;
+    background: #6a1b9a; color: #fff; font-size: 1.1rem; font-weight: bold;
+  }
+  /* Today's lists */
+  #today { margin-bottom: 16px; }
+  #todayBox { background: #fff; border-radius: 12px; padding: 10px 14px; border: 2px solid #b8bcc4; }
+  #todayBox summary { font-size: 1.3rem; font-weight: bold; cursor: pointer; padding: 4px 0; }
+  #todayBox[open] summary { margin-bottom: 10px; }
+  #listsInput { height: 140px; }
+  #todayBox .buttons { margin: 10px 0 4px; }
+  #saveListsBtn { background: #1565c0; color: #fff; flex: 1; }
+  #clearListsBtn { background: #fff; color: #555; border: 2px solid #b8bcc4; font-size: 1rem; padding: 10px 16px; }
+  #listsMsg { font-size: 1rem; font-weight: bold; color: #2e7d32; }
+  #listsMsg.warn { color: #8a4b00; }
+  #listButtons {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-top: 12px;
+  }
+  #listButtons:empty { display: none; }
+  a.list-btn {
+    display: block; text-align: center; text-decoration: none;
+    background: #283593; color: #fff; border-radius: 12px; padding: 16px 10px;
+    font-size: 1.4rem; font-weight: bold; line-height: 1.2;
+  }
+  .list-banner {
+    background: #283593; color: #fff; border-radius: 12px; padding: 14px 18px; margin-bottom: 14px;
+    font-size: 2.4rem; font-weight: 900; letter-spacing: 1px; text-align: center;
+  }
+  .list-banner small { font-size: 1.2rem; font-weight: bold; letter-spacing: 0; opacity: 0.95; }
+  .detect-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+    margin-bottom: 12px; font-size: 1rem; color: #37474f;
+  }
+  .ship-kind-toggle {
+    font-size: 0.9rem; padding: 6px 12px; border-radius: 8px;
+    background: #fff; color: #00695c; border: 2px solid #00695c;
+  }
 
   .summary {
     display: grid;
@@ -180,17 +287,170 @@
   .note a { color: #0d47a1; }
   .empty { color: #777; padding: 14px 16px; }
   .note { color: #555; font-size: 0.9rem; }
+
+  /* Team sync */
+  .top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+  #syncBar { display: flex; align-items: center; gap: 8px; }
+  #syncState { font-size: 1rem; font-weight: bold; padding: 6px 12px; border-radius: 20px; }
+  #syncState.ok { background: #e8f5e9; color: #1b5e20; }
+  #syncState.off { background: #eceff1; color: #546e7a; }
+  #syncState.warn { background: #fff3e0; color: #8a4b00; }
+  #syncState.bad { background: #ffebee; color: #b71c1c; }
+  #refreshBtn { font-size: 1rem; padding: 8px 14px; background: #fff; color: #1565c0; border: 2px solid #1565c0; }
+  #teamBox { background: #fff; border-radius: 12px; padding: 10px 14px; border: 2px solid #b8bcc4; margin-bottom: 12px; }
+  #teamBox summary { font-size: 1.1rem; font-weight: bold; cursor: pointer; padding: 4px 0; }
+  #teamBox label { display: block; font-size: 1rem; font-weight: bold; margin-top: 10px; }
+  #teamBox input {
+    display: block; width: 100%; margin-top: 4px; font-size: 1.1rem; padding: 10px 12px;
+    border: 2px solid #b8bcc4; border-radius: 10px;
+  }
+  #teamBox .buttons { margin: 12px 0 4px; }
+  #saveTeamBtn { background: #1565c0; color: #fff; font-size: 1.1rem; padding: 12px 24px; }
+  #teamMsg { font-size: 1rem; font-weight: bold; }
+
+  /* Missing / Note buttons on pullers' cards */
+  .act { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; align-items: stretch; }
+  .act .miss-btn { min-height: 52px; }
+  .act .miss-btn.note-btn { color: #6d4c00; border-color: #c49000; background: #fffde7; }
+  .act .miss-btn.found { background: #2e7d32; color: #fff; border-color: #2e7d32; }
+  .st-pill {
+    display: inline-block; text-align: center; font-size: 0.9rem; font-weight: 900; letter-spacing: 1px;
+    padding: 4px 8px; border-radius: 8px; background: #c62828; color: #fff;
+  }
+  .st-pill.done { background: #eceff1; color: #37474f; letter-spacing: 0; font-weight: bold; }
+  .sync-note { font-size: 0.75rem; color: #8a4b00; text-align: center; }
+  .sync-note.local { color: #78909c; }
+
+  /* Notes */
+  .card:not(.single) { flex-wrap: wrap; }
+  .card:not(.single) .note-area { flex-basis: 100%; }
+  .note-area:empty { display: none; }
+  .note-show {
+    background: #fff8c4; border: 2px solid #e0b400; border-radius: 10px; padding: 8px 12px;
+    font-size: 1.05rem; line-height: 1.35; overflow-wrap: anywhere;
+  }
+  .note-by { color: #6d5d00; font-size: 0.85rem; }
+  .note-edit { background: #fffde7; border: 2px solid #e0b400; border-radius: 10px; padding: 10px; }
+  .note-input { width: 100%; height: 80px; font-size: 1.05rem; }
+  .note-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .note-btns button { font-size: 1rem; padding: 10px 16px; }
+  .note-save { background: #1565c0; color: #fff; }
+  .note-clear { background: #fff; color: #c62828; border: 2px solid #c62828; }
+  .note-cancel { background: #eceff1; color: #37474f; }
+  .ship-note { grid-column: 1 / -1; }
+  .ship-note:empty { display: none; }
+  .ship-note-box {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: #fff59d; border: 3px solid #f9a825; border-radius: 10px; padding: 10px 14px;
+    font-size: 1.35rem; font-weight: bold; line-height: 1.35; overflow-wrap: anywhere;
+  }
+  .ship-note-box .sn-icon { font-size: 1.8rem; line-height: 1; }
+
+  /* List progress: gray = not started, yellow = pulling, green = done */
+  a.list-btn small { display: block; font-size: 0.95rem; font-weight: normal; margin-top: 4px; }
+  a.list-btn { background: #eceff1; color: #37474f; border: 3px solid #90a4ae; }
+  a.list-btn.ls-pulling { background: #fff176; color: #1b1d21; border-color: #f9a825; }
+  a.list-btn.ls-done { background: #2e7d32; color: #fff; border-color: #1b5e20; }
+  .list-banner.ls-pulling { background: #fbc02d; color: #1b1d21; }
+  .list-banner.ls-done { background: #2e7d32; }
+  .list-ctl {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px;
+    margin-top: 10px; font-size: 1.1rem; letter-spacing: 0;
+  }
+  .list-go { background: #fff; color: #283593; font-size: 1.4rem; padding: 14px 24px; }
+  .list-go.finish { color: #1b5e20; }
+  .list-who, .list-done { font-size: 1.2rem; font-weight: bold; }
+  .list-undo {
+    font-size: 0.9rem; padding: 6px 12px; background: transparent; color: inherit;
+    border: 2px solid currentColor; opacity: 0.85;
+  }
+
+  /* Box notes: "Can also be found at ..." */
+  .box-warn-slot:empty { display: none; }
+  .box-warn-slot.in-group { background: #dfe3ea; padding: 0 16px 12px; }
+  .box-warn-slot.in-ship { grid-column: 1 / -1; }
+  .box-warn {
+    background: #ffe0b2; border: 4px solid #e65100; border-radius: 10px; padding: 10px 14px;
+    color: #4e1a00; margin: 6px 0;
+  }
+  .bw-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+  .bw-row + .bw-row { margin-top: 8px; padding-top: 8px; border-top: 2px dashed #ef6c00; }
+  .bw-text { font-size: 1.35rem; font-weight: bold; line-height: 1.3; overflow-wrap: anywhere; }
+  .bw-text b { font-size: 1.5rem; font-weight: 900; }
+  .bw-clear {
+    font-size: 0.95rem; padding: 8px 14px; background: #fff; color: #bf360c;
+    border: 2px solid #bf360c; border-radius: 8px;
+  }
+  .found-overlay {
+    position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.5);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .found-overlay[hidden] { display: none; }
+  .found-dialog { background: #fff; border-radius: 14px; padding: 20px; width: 100%; max-width: 520px; }
+  .found-title { font-size: 1.6rem; font-weight: 900; margin-bottom: 6px; }
+  .found-sub { font-size: 1rem; color: #5f6570; margin-bottom: 12px; }
+  #foundInput { width: 100%; font-size: 1.3rem; padding: 12px; border: 2px solid #90a4ae; border-radius: 10px; }
+  .found-btns { display: flex; gap: 10px; margin-top: 14px; }
+  .found-btns button { flex: 1; font-size: 1.3rem; padding: 14px; }
+  .found-save { background: #2e7d32; color: #fff; }
+  .found-skip { background: #eceff1; color: #37474f; }
+
+  /* Shipping: MISSING alert */
+  .ship-status { grid-column: 1 / -1; }
+  .ship-status:empty { display: none; }
+  .ship-card.alert { background: #ffebee; box-shadow: inset 8px 0 0 #c62828; }
+  .ship-alert {
+    background: #c62828; color: #fff; border-radius: 10px; padding: 12px 16px;
+    font-size: 1.8rem; font-weight: 900; letter-spacing: 1px;
+  }
+  .ship-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .ship-acts button { flex: 1; min-width: 180px; font-size: 1.15rem; padding: 14px 16px; }
+  .ship-acts .sa-ship { background: #fff; color: #c62828; border: 3px solid #c62828; }
+  .ship-acts .sa-matt { background: #fff; color: #4527a0; border: 3px solid #4527a0; }
+  .ship-acts .sa-found { background: #2e7d32; color: #fff; }
+  .ship-resolved {
+    display: inline-block; font-size: 1.2rem; font-weight: bold; padding: 8px 14px; border-radius: 10px;
+    background: #eceff1; color: #37474f;
+  }
+  .ship-resolved.found { background: #e8f5e9; color: #1b5e20; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Lot List Sorter</h1>
+  <div class="top-bar">
+    <h1>Lot List Sorter</h1>
+    <div id="syncBar"><span id="syncState" class="off">Not connected</span>
+      <button id="refreshBtn" type="button">Refresh</button></div>
+  </div>
+  <details id="teamBox">
+    <summary>Team settings</summary>
+    <label>Team passcode
+      <input id="teamPass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Your name (shown as "Reported by")
+      <input id="teamName" type="text" maxlength="60" autocomplete="off" spellcheck="false"></label>
+    <div class="buttons"><button id="saveTeamBtn" type="button">Save</button></div>
+    <div id="teamMsg"></div>
+  </details>
+  <section id="today">
+    <details id="todayBox">
+      <summary>Today's lists</summary>
+      <textarea id="listsInput" placeholder="Paste today's lists here, like:&#10;List 1: https://www.ebay.com/ship/bulk?t=..."
+                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="buttons">
+        <button id="saveListsBtn" type="button">Save lists</button>
+        <button id="clearListsBtn" type="button">Clear lists</button>
+      </div>
+      <div id="listsMsg"></div>
+    </details>
+    <div id="listButtons"></div>
+  </section>
   <textarea id="input" placeholder="Paste the copied eBay lot list here..."
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
   <div id="loadedMsg"></div>
   <div class="buttons">
     <button id="sortBtn">Lot Lists</button>
     <button id="singlesBtn">Singles</button>
+    <button id="shipBtn">Shipping</button>
     <button id="clearBtn">Clear</button>
   </div>
   <div id="results"></div>
@@ -200,7 +460,19 @@
     <button id="copyMissingBtn" type="button">Copy missing list</button>
     <span id="copyMsg"></span>
   </section>
-  <p class="note">Nothing is saved or sent anywhere. The only internet use is loading card pictures from eBay (and opening eBay when you tap a card title). Closing this page erases everything.
+  <div id="foundPrompt" class="found-overlay" hidden>
+    <div class="found-dialog" role="dialog" aria-modal="true" aria-labelledby="foundTitle">
+      <div id="foundTitle" class="found-title">Where did you find it?</div>
+      <div id="foundSub" class="found-sub"></div>
+      <input id="foundInput" type="text" maxlength="120" autocomplete="off" placeholder="e.g. John Smith 111226A">
+      <div class="found-btns">
+        <button id="foundSave" type="button" class="found-save">Save</button>
+        <button id="foundSkip" type="button" class="found-skip">Skip</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="note">When a card is marked Missing, its status changes, or a note is added, that card's info (order #, eBay item #, title, consignor, box, spot, FP, price, list #), the note, and who did it are shared with the team's Google Sheet, along with today's lists, who is pulling them, and box notes (consignor, box, card title, where it was found, and who added or cleared it). Buyer names and addresses never leave the page. Saved on this device: the team passcode, your name, and today's list links (until midnight). Other internet use: card pictures from eBay, and opening eBay when you tap a card title or a list button. Closing this page erases everything else.
     <a href="setup.html">Set up the one-tap eBay button</a></p>
 </div>
 <div id="overlay"><span class="hint">Tap to close &#x2715;</span><img alt=""></div>
@@ -216,6 +488,11 @@ const NOISE_RE = /^(qty|quantity|item\s*(id|#|number)|price|custom label|sold|sh
 // "Sold for: $5.50" (a card's sale price)
 const PRICE_RE = /sold\s*for\s*:?\s*(?:US\s*)?\$\s*([\d,]+(?:\.\d{1,2})?)/i;
 
+// The shipping service line that ends each order's ship-to address
+const SHIP_SVC_RE = /\b(usps|ups|fedex|dhl|ground advantage|priority mail|first[- ]class|media mail|parcel select|standard envelope|shipping service|economy shipping|standard shipping|expedited shipping|ebay international)\b/i;
+// Lines between the last card and the address that are not part of the address
+const NOT_ADDR_RE = /^(qty|quantity|item\s*(id|#|number)|custom label|sold\b|price\b|\$|x\s*\d+$|ship\s*to\s*:?$|buyer\s*:?$)/i;
+
 function parseText(text) {
   const orders = [];
   const allCards = [];   // every card, in the order it appears in the paste
@@ -223,11 +500,13 @@ function parseText(text) {
   const events = [];     // cards and prices in paste order, paired up afterwards
   let current = null;
   let recent = [];   // lines seen since the last SKU (the title is the last useful one)
+  let collecting = false;   // after a SKU, until the shipping service line: maybe the ship-to address
 
   function startOrder(num) {
+    collecting = false;
     if (num && byNumber[num]) { current = byNumber[num]; }
     else {
-      current = { num: num, cards: [] };
+      current = { num: num, cards: [], tail: [] };
       orders.push(current);
       if (num) byNumber[num] = current;
     }
@@ -254,15 +533,39 @@ function parseText(text) {
       allCards.push(card);
       events.push({ card });
       recent = [];
+      current.tail = [];     // lines after this SKU; if no card follows, they hold the ship-to
+      collecting = true;
       continue;
     }
 
-    // Any other line (title, buyer name, address...) is only kept briefly
-    // to find the title. It is never shown.
+    // Lines after an order's last card, up to the shipping service line, are the
+    // buyer's name and address. Kept in memory only, shown only in Shipping mode.
+    if (collecting) {
+      if (SHIP_SVC_RE.test(line)) collecting = false;
+      else current.tail.push(line);
+    }
+
+    // Any other line (title...) is only kept briefly to find the title.
     recent.push(line);
   }
   attachPrices(events);
+  for (const o of orders) { o.shipTo = readShipTo(o.tail); delete o.tail; }
   return { orders, allCards };
+}
+
+// Buyer name + address from the lines after an order's last card.
+function readShipTo(lines) {
+  const out = [];
+  for (let l of lines || []) {
+    if (PRICE_RE.test(l) || NOT_ADDR_RE.test(l)) continue;
+    l = l.replace(/^(ship\s*to|buyer|deliver\s*to)\s*:\s*/i, "").trim();
+    if (!l) continue;
+    if ((l.match(/\d/g) || []).length >= 10 && /^\+?[\d\s().-]+$/.test(l)) continue;   // phone number
+    if (/@/.test(l)) continue;                                                       // email
+    out.push(l);
+  }
+  if (!out.length) return null;
+  return { name: out[0], lines: out.slice(1, 8) };
 }
 
 // Pair each card with its "Sold for" price. If the first price comes before the
@@ -471,7 +774,10 @@ function attachLinks(found, data) {
   found.forEach(f => {
     if (f.id && uses[f.id] > 1) { f.note = "item " + f.id + " matched to more than one card"; f.id = ""; }
     // "?nordt=true" stops eBay from jumping from a SOLD listing to a similar one.
-    if (f.id) f.card.link = "https://www.ebay.com/itm/" + f.id + "?nordt=true";
+    if (f.id) {
+      f.card.link = "https://www.ebay.com/itm/" + f.id + "?nordt=true";
+      f.card.itemId = f.id;   // used to sync Missing cards and notes with the team's Sheet
+    }
   });
 }
 
@@ -566,16 +872,25 @@ function assignKeys(orders) {
       const base = (order.num || "order" + i) + "|" + c.sku;
       seen[base] = (seen[base] || 0) + 1;
       c.key = base + "|" + seen[base];
-      c.last5 = order.num ? "#" + order.num.slice(-5) : "(no order number)";
+      c.orderText = orderText(order, i);
+      c.orderNum = order.num || "";
+      // Same card on every tablet = same eBay item # + order # (what the Sheet uses)
+      c.sid = c.itemId && order.num ? c.itemId + "|" + order.num : "";
     }
   });
+}
+
+// "Order 1 · 12-34567-89012" (full eBay order number)
+function orderText(order, i) {
+  return "Order " + (i + 1) + " · " + (order.num || "(no order number)");
 }
 
 const NO_SKU = '<div class="tile">No SKU lines found. Make sure the pasted text contains lines starting with "SKU:".</div>';
 
 function groupHeadHtml(c) {
   return `<div class="group-head"><span class="gh-name">${esc(c.name)}</span>
-    <span class="gh-box">${c.box ? 'Box <span class="boxcode">' + esc(c.box) + "</span>" : "No box"}</span></div>`;
+    <span class="gh-box">${c.box ? 'Box <span class="boxcode">' + esc(c.box) + "</span>" : "No box"}</span></div>`
+    + boxWarnSlot(c, "in-group");
 }
 
 function missingTileHtml() {
@@ -604,13 +919,12 @@ function render(orders) {
     totalCards += count;
 
     const color = COLORS[i % COLORS.length];
-    const last5 = order.num ? "#" + order.num.slice(-5) : "(no order number)";
+    const ordText = orderText(order, i);
 
-    for (const c of sorted) shownCards.push({ card: c, orderNo: i + 1, label: "Order " + (i + 1), last5, color });
+    for (const c of sorted) shownCards.push({ card: c, orderNo: i + 1, label: ordText, ord: "", color });
     html += `<section class="order" style="--c:${color}">
       <div class="order-head">
-        <span>Order ${i + 1}</span>
-        <span>${esc(last5)}</span>
+        <span>${esc(ordText)}</span>
         <span class="small">${count} card${count === 1 ? "" : "s"}</span>
       </div>`;
 
@@ -639,7 +953,7 @@ function render(orders) {
   <div class="view-bar"><button class="view-toggle" type="button">Show missing only</button></div>`;
 
   missingOnly = false;
-  out.innerHTML = summary + `<div id="ordersView">${html}</div><div id="missingView"></div>`;
+  out.innerHTML = listBannerHtml(orders) + summary + `<div id="ordersView">${html}</div><div id="missingView"></div>`;
   updateMissingReport();
 }
 
@@ -656,9 +970,9 @@ function renderSingles(orders, allCards) {
   assignKeys(orders);
   let html = `<section class="order" style="--c:#37474f">
     <div class="order-head"><span>Singles</span>
-      <span class="small">in pasted order &middot; ${allCards.length} card${allCards.length === 1 ? "" : "s"}</span></div>`;
+      <span class="small">${allCards.length} card${allCards.length === 1 ? "" : "s"}</span></div>`;
   allCards.forEach((c, i) => {
-    shownCards.push({ card: c, pos: i + 1, label: "Card " + (i + 1), last5: c.last5 });
+    shownCards.push({ card: c, pos: i + 1, label: "Card " + (i + 1), ord: c.orderText });
     html += singleHtml(c, i + 1);
   });
   html += `</section>`;
@@ -670,22 +984,23 @@ function renderSingles(orders, allCards) {
   <div class="view-bar"><button class="view-toggle" type="button">Show missing only</button></div>`;
 
   missingOnly = false;
-  out.innerHTML = summary + `<div id="ordersView">${html}</div><div id="missingView"></div>`;
+  out.innerHTML = listBannerHtml(orders) + summary + `<div id="ordersView">${html}</div><div id="missingView"></div>`;
   updateMissingReport();
 }
 
 // One singles card: number, consignor, BIG box + spot on top; picture, title, button below.
 function singleHtml(c, pos) {
-  const isMissing = missing.has(c.key);
+  const isMissing = isOpen(c);
   return `<div class="card single${isMissing ? " missing" : ""}" data-key="${esc(c.key)}">
     <div class="single-top">
       <span class="pos">${pos}</span>
-      <span class="who">${esc(c.name)}<span class="ord">Order ${esc(c.last5)}</span></span>
+      <span class="who">${esc(c.name)}<span class="ord">${esc(c.orderText)}</span></span>
       <span class="loc"><span class="loc-lbl">Box</span><b>${c.box ? esc(c.box) : "&mdash;"}</b></span>
       <span class="loc"><span class="loc-lbl">Spot</span><b>${c.spot ? esc(c.spot) : "&mdash;"}</b></span>${c.fp ? fpBadge() : ""}
-    </div>
+    </div>${boxWarnSlot(c, "")}
     <div class="single-body">${picHtml(c)}${linkHtml(c)}
-      <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>
+      <div class="act">${actionsHtml(c)}</div></div>
+    <div class="note-area">${noteAreaHtml(c)}</div>
   </div>`;
 }
 
@@ -710,10 +1025,236 @@ function linkHtml(c) {
 function cardHtml(c, orderTag) {
   const link = linkHtml(c);
   const title = orderTag ? `<div class="title">${orderTag}${link}</div>` : link;
-  const isMissing = missing.has(c.key);
+  const isMissing = isOpen(c);
   return `<div class="card${isMissing ? " missing" : ""}" data-key="${esc(c.key)}">${c.fp ? '<div class="spot-wrap">' : ""}<div class="spot">${c.spot ? esc(c.spot) : "&mdash;"}</div>${c.fp ? fpBadge() + "</div>" : ""}
            ${picHtml(c)}${title}
-           <button class="miss-btn" type="button">${isMissing ? "Found it" : "Missing"}</button></div>`;
+           <div class="act">${actionsHtml(c)}</div>
+           <div class="note-area">${noteAreaHtml(c)}</div></div>`;
+}
+
+// Buttons + status for a puller's card (Lot Lists / Singles): Missing / Found it, and Note.
+// (Rows marked "Mispull" before that button was removed still count, shown as MISSING.)
+function actionsHtml(c) {
+  const st = getStatus(c);
+  let html;
+  if (isOpen(c)) {
+    html = `<span class="st-pill">MISSING</span>
+      <button class="miss-btn found" type="button" data-act="Found">Found it</button>`;
+  } else {
+    html = (st && st !== "Found" ? `<span class="st-pill done">${esc(st)}</span>` : "")
+      + `<button class="miss-btn" type="button" data-act="Missing">Missing</button>`;
+  }
+  html += `<button class="miss-btn note-btn" type="button" data-note-edit="1">&#128221; Note</button>`;
+  return html + syncNoteHtml(c);
+}
+
+function syncNoteHtml(c) {
+  if (!c.sid) return getStatus(c) || getNote(c) ? `<span class="sync-note local">This tablet only (no eBay item #)</span>` : "";
+  const p = pendingSids();
+  return p.has(c.sid) || p.has(NOTE_PREFIX + c.sid) ? `<span class="sync-note">Not synced yet</span>` : "";
+}
+
+// ---------- Notes per card ----------
+// Typed by pullers only; nothing is filled in automatically. Shared through the Sheet
+// for cards with an eBay item #, kept on this tablet only for cards without one.
+const NOTE_PREFIX = "note|";
+const MAX_NOTE = 300;
+const noteBySid = new Map();     // "item#|order#" -> { note, by }
+const localNote = new Map();     // card key -> { note, by }
+let noteEditing = "";            // key of the card whose note box is open
+
+function getNote(c) {
+  return (c.sid ? noteBySid.get(c.sid) : localNote.get(c.key)) || null;
+}
+
+// Under the card for pullers: the note (if any), or the note box while editing
+function noteAreaHtml(c) {
+  const n = getNote(c);
+  if (noteEditing === c.key) {
+    return `<div class="note-edit">
+      <textarea class="note-input" maxlength="${MAX_NOTE}" placeholder="Short note about this card"
+        autocomplete="off" autocorrect="on" spellcheck="true">${n ? esc(n.note) : ""}</textarea>
+      <div class="note-btns">
+        <button type="button" class="note-save" data-note-save="1">Save note</button>
+        ${n ? '<button type="button" class="note-clear" data-note-clear="1">Clear note</button>' : ""}
+        <button type="button" class="note-cancel" data-note-cancel="1">Cancel</button>
+      </div></div>`;
+  }
+  return n ? `<div class="note-show">&#128221; ${esc(n.note)}${n.by ? ` <span class="note-by">&mdash; ${esc(n.by)}</span>` : ""}</div>` : "";
+}
+
+// Prominent yellow note box on the Shipping screen
+function shipNoteHtml(c) {
+  const n = getNote(c);
+  return n ? `<div class="ship-note-box"><span class="sn-icon">&#128221;</span><span>${esc(n.note)}${n.by ? `<span class="note-by"> &mdash; ${esc(n.by)}</span>` : ""}</span></div>` : "";
+}
+
+function setNote(key, text) {
+  const c = loaded.byKey.get(key);
+  if (!c) return;
+  const note = String(text || "").replace(/\s+/g, " ").trim().slice(0, MAX_NOTE);
+  const val = note ? { note, by: team.name } : null;
+  if (c.sid) {
+    if (val) noteBySid.set(c.sid, val); else noteBySid.delete(c.sid);
+    touched.set(NOTE_PREFIX + c.sid, Date.now());
+    queueSend(NOTE_PREFIX + c.sid, {
+      action: "setNote", orderNum: c.orderNum, itemId: c.itemId, listNum: loaded.listNum || "",
+      title: c.title === "(no title found)" ? "" : c.title, note, addedBy: team.name
+    }, c.sid);
+  } else {
+    if (val) localNote.set(key, val); else localNote.delete(key);
+  }
+  noteEditing = "";
+  repaint([c]);
+}
+
+// ---------- Shipping mode: for packers. One section per order, in pasted order. ----------
+// Shows picture, title, price, View on eBay, a small storage-location line, and the
+// buyer's ship-to box. The ship-to is ONLY shown here (never in Lot Lists, Singles or
+// the missing list) and is never saved or sent.
+
+// "$1,234.50" -> 1234.5 (null if there is no price)
+function priceValue(p) {
+  if (!p) return null;
+  const v = parseFloat(String(p).replace(/[$,\s]/g, ""));
+  return isNaN(v) ? null : v;
+}
+
+// 0 = under $250, 1 = $250-$999.99, 2 = $1,000-$2,499.99, 3 = $2,500 and up
+function priceTier(v) {
+  if (v === null) return 0;
+  if (v >= 2500) return 3;
+  if (v >= 1000) return 2;
+  if (v >= 250) return 1;
+  return 0;
+}
+
+function money(v) {
+  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// showPrio: only for Singles lists
+function shipPriceHtml(v, showPrio) {
+  if (v === null) return `<span class="ship-price none">No price found</span>`;
+  const t = priceTier(v);
+  return `<span class="ship-price${t ? " tier-" + t : ""}">${money(v)}</span>`
+    + (showPrio && t >= 2 ? '<span class="prio-tag">Small Flat Rate Priority Box</span>' : "")   // $1,000 and up
+    + (t === 3 ? '<span class="high-tag">HIGH VALUE</span>' : "");
+}
+
+function shipCardHtml(c, showPrio) {
+  const pic = c.img
+    ? `<img class="ship-pic" src="${esc(c.img)}" data-big="${esc(c.imgBig)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+    : "";
+  const searchFor = c.title !== "(no title found)" ? c.title : "";
+  const href = c.link || (searchFor ? "https://www.ebay.com/sch/i.html?_nkw=" + encodeURIComponent(searchFor) : "");
+  const label = c.link ? "View on eBay" : "Search on eBay";
+  const title = href
+    ? `<a class="title" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(c.title)}<br><span class="ebay">${label} &#8599;</span></a>`
+    : `<div class="title">${esc(c.title)}</div>`;
+  return `<div class="ship-card${isOpen(c) ? " alert" : ""}" data-key="${esc(c.key)}"><div class="ship-status">${shipStatusHtml(c)}</div><div class="ship-note">${shipNoteHtml(c)}</div><div class="ship-main">${pic}${title}<div class="ship-price-row">${shipPriceHtml(priceValue(c.price), showPrio)}</div></div>${shipLocHtml(c)}${boxWarnSlot(c, "in-ship")}</div>`;
+}
+
+// MISSING alert for packers, or the status they chose
+function shipStatusHtml(c) {
+  const st = getStatus(c);
+  if (isOpen(c)) {
+    return `<div class="ship-alert">&#9940; MISSING: don't ship</div>
+      <div class="ship-acts">
+        <button class="ship-act sa-ship" type="button" data-act="Shipped without card">Ship without this card</button>
+        <button class="ship-act sa-matt" type="button" data-act="With Matt D">Bring order to Matt D</button>
+        <button class="ship-act sa-found" type="button" data-act="Found">Found it</button>
+      </div>` + syncNoteHtml(c);
+  }
+  if (st === "Shipped without card" || st === "With Matt D" || st === "Found") {
+    return `<span class="ship-resolved${st === "Found" ? " found" : ""}">Status: ${esc(st)}</span>` + syncNoteHtml(c);
+  }
+  return "";
+}
+
+// Small, low-key "where it's stored" note on the right: consignor, box, spot (+ FP)
+function shipLocHtml(c) {
+  const box = c.box ? `<span class="loc-k">Box</span><span class="loc-v">${esc(c.box)}</span>` : `<span class="loc-k">No box</span>`;
+  const spot = `<span class="loc-k">Spot</span><span class="loc-v">${c.spot ? esc(c.spot) : "&mdash;"}</span>`;
+  return `<div class="ship-loc"><span>${esc(c.name)}</span><span>${box}</span><span>${spot}</span>${c.fp ? '<span class="fp-small" title="Fixed price">FP</span>' : ""}</div>`;
+}
+
+// Buyer name + address box (Shipping mode only)
+function shipToHtml(order) {
+  if (!order.shipTo) return `<div class="ship-to none">Ship-to address not found on the page.</div>`;
+  return `<div class="ship-to"><span class="st-lbl">Ship to</span><b>${esc(order.shipTo.name)}</b>${order.shipTo.lines.map(l => "<br>" + esc(l)).join("")}</div>`;
+}
+
+// Singles list = no order has 2+ cards. Lot list = at least one order has 2+ cards.
+function detectShipKind(orders) {
+  return orders.some(o => o.cards.length >= 2) ? "lots" : "singles";
+}
+
+let shipOrders = [];     // the last list shown in Shipping mode (memory only)
+let shipKind = null;     // null = use the guess; "singles"/"lots" = switched by hand
+
+function renderShipping(orders) {
+  mode = "shipping";
+  shipOrders = orders;
+  const out = document.getElementById("results");
+  if (orders.length === 0) {
+    out.innerHTML = NO_SKU;
+    updateMissingReport();
+    return;
+  }
+  assignKeys(orders);
+  const detected = detectShipKind(orders);
+  const kind = shipKind || detected;
+  const other = kind === "lots" ? "singles" : "lots";
+  const kindName = k => k === "lots" ? "Lot list" : "Singles list";
+  const detectBar = `<div class="detect-bar">
+    <span>${shipKind && shipKind !== detected ? "Switched to" : "Detected"}: <b>${kindName(kind)}</b></span>
+    <button class="ship-kind-toggle" type="button" data-kind="${other}">Switch to ${kindName(other)}</button></div>`;
+  let totalCards = 0;
+  const tierCounts = [0, 0, 0, 0];
+  let html = "";
+
+  orders.forEach((order, i) => {
+    const count = order.cards.length;
+    totalCards += count;
+    const color = COLORS[i % COLORS.length];
+    let total = 0, noPrice = 0;
+    for (const c of order.cards) {
+      const v = priceValue(c.price);
+      if (v === null) noPrice++; else total += v;
+    }
+    // The order's tier: its total (for a 1-card order, that card's price)
+    tierCounts[priceTier(total)]++;
+
+    html += `<section class="order" style="--c:${color}">
+      <div class="order-head">
+        <span>${esc(orderText(order, i))}</span>
+        <span class="small">${count} card${count === 1 ? "" : "s"}</span>
+        ${shipToHtml(order)}
+      </div>`;
+    // Singles: eBay's order, no sorting. Lots: sort inside the order like Lot Lists mode.
+    const cards = kind === "lots" ? order.cards.slice().sort(compareCards) : order.cards;
+    for (const c of cards) html += shipCardHtml(c, kind === "singles");
+    if (count === 0) html += `<div class="empty">No cards found in this order.</div>`;
+    if (count > 1) {
+      html += `<div class="ship-total"><span class="lbl">Order total</span>${shipPriceHtml(total, kind === "singles")}
+        ${noPrice ? `<span class="note">${noPrice} card${noPrice === 1 ? " has" : "s have"} no price and ${noPrice === 1 ? "is" : "are"} not counted.</span>` : ""}</div>`;
+    }
+    html += `</section>`;
+  });
+
+  const summary = `<div class="summary">
+    <div class="tile"><div class="num">${orders.length}</div><div class="lbl">Orders</div></div>
+    <div class="tile"><div class="num">${totalCards}</div><div class="lbl">Cards</div></div>
+    <div class="tile"><div class="num">${tierCounts[0]}</div><div class="lbl">Orders under $250</div></div>
+    <div class="tile tier-1"><div class="num">${tierCounts[1]}</div><div class="lbl">Orders $250&ndash;$999</div></div>
+    <div class="tile tier-2"><div class="num">${tierCounts[2]}</div><div class="lbl">Orders $1,000&ndash;$2,499</div></div>
+    <div class="tile tier-3"><div class="num">${tierCounts[3]}</div><div class="lbl">Orders $2,500+ (HIGH VALUE)</div></div>
+  </div>`;
+
+  missingOnly = false;
+  out.innerHTML = listBannerHtml(orders) + detectBar + summary + `<div id="ordersView">${html}</div>`;
+  updateMissingReport();   // shownCards is empty, so the missing list stays hidden
 }
 
 // ---------- "Show missing only" view ----------
@@ -727,7 +1268,7 @@ function renderMissingView() {
     const list = missingList();   // already in pasted order
     if (list.length === 0) { view.innerHTML = `<div class="all-found">No missing cards &#127881;</div>`; return; }
     view.innerHTML = `<section class="order" style="--c:#c62828">
-      <div class="order-head"><span>Missing cards</span><span class="small">${list.length} &middot; in pasted order</span></div>`
+      <div class="order-head"><span>Missing cards</span><span class="small">${list.length}</span></div>`
       + list.map(s => singleHtml(s.card, s.pos)).join("") + `</section>`;
     return;
   }
@@ -746,7 +1287,7 @@ function renderMissingView() {
       html += groupHeadHtml(c);
       lastGroup = group;
     }
-    const tag = `<span class="order-tag" style="background:${s.color}">Order ${s.orderNo} &middot; ${esc(s.last5)}</span>`;
+    const tag = `<span class="order-tag" style="background:${s.color}">${esc(s.label)}</span>`;
     html += cardHtml(c, tag);
   }
   view.innerHTML = html + `</section>`;
@@ -766,18 +1307,30 @@ function setMissingOnly(on) {
   });
 }
 
-// ---------- Missing cards (kept in memory only) ----------
+// ---------- Card status: Missing / Found / Shipped without card / With Matt D ----------
+// Cards with an eBay item # are shared with the team's Sheet (by item # + order #).
+// Cards without one keep their status on this tablet only.
 
-let missing = new Set();   // keys of cards marked missing
-let shownCards = [];       // every card on screen, in the order shown
+const sidStatus = new Map();     // "item#|order#" -> status (shared cards)
+const localStatus = new Map();   // card key -> status (cards with no eBay item #)
+let shownCards = [];             // every card on screen in Lot Lists / Singles, in the order shown
+let loaded = { orders: [], cards: [], byKey: new Map() };   // the cards loaded right now
+
+function getStatus(c) {
+  return (c.sid ? sidStatus.get(c.sid) : localStatus.get(c.key)) || "";
+}
+function isOpen(c) {
+  const st = getStatus(c);
+  return st === "Missing" || st === "Mispull";
+}
 
 function missingList() {
-  return shownCards.filter(s => missing.has(s.card.key));
+  return shownCards.filter(s => isOpen(s.card));
 }
 
 function missingLine(s) {
   const c = s.card;
-  return `${s.label} (${s.last5}) - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"}${c.fp ? " (FP)" : ""} - ${c.title}`;
+  return `MISSING: ${s.label}${s.ord ? " (" + s.ord + ")" : ""} - ${c.name} - ${c.box ? "Box " + c.box : "No box"} - Spot ${c.spot || "none"}${c.fp ? " (FP)" : ""} - ${c.title}`;
 }
 
 function missingText() {
@@ -792,21 +1345,47 @@ function updateMissingReport() {
   const report = document.getElementById("missingReport");
   report.style.display = shownCards.length ? "block" : "none";
   document.getElementById("missingItems").innerHTML = list.length
-    ? list.map(s => `<li><b>${esc(s.label)}</b> (${esc(s.last5)}) &middot; ${esc(s.card.name)} &middot;
+    ? list.map(s => `<li><b>MISSING: ${esc(s.label)}</b>${s.ord ? " (" + esc(s.ord) + ")" : ""} &middot; ${esc(s.card.name)} &middot;
         ${s.card.box ? "Box " + esc(s.card.box) : "No box"} &middot; Spot <b>${esc(s.card.spot || "none")}${s.card.fp ? " (FP)" : ""}</b><br>${esc(s.card.title)}</li>`).join("")
     : `<li class="none">No cards marked missing.</li>`;
 }
 
-function toggleMissing(cardEl) {
-  const key = cardEl.getAttribute("data-key");
-  if (missing.has(key)) missing.delete(key); else missing.add(key);
-  const now = missing.has(key);
-  // Update this card in the normal order-by-order view
-  document.querySelectorAll("#ordersView .card").forEach(el => {
-    if (el.getAttribute("data-key") !== key) return;
-    el.classList.toggle("missing", now);
-    el.querySelector(".miss-btn").textContent = now ? "Found it" : "Missing";
-  });
+// A button was tapped on a card: change its status here, and send it to the Sheet.
+function setStatus(key, status) {
+  const c = loaded.byKey.get(key);
+  if (!c) return;
+  const wasOpen = isOpen(c);
+  if (c.sid) {
+    sidStatus.set(c.sid, status);
+    touched.set(c.sid, Date.now());
+    const opening = status === "Missing" && !wasOpen;
+    queueSend(c.sid, opening ? reportBody(c, status) : updateBody(c, status));
+  } else {
+    localStatus.set(key, status);
+  }
+  repaint([c]);
+}
+
+// Redraw just these cards' status parts (in every view they appear in), then the lists.
+function repaint(cards) {
+  for (const c of cards) {
+    document.querySelectorAll("#results [data-key]").forEach(el => {
+      if (el.getAttribute("data-key") !== c.key) return;
+      if (el.classList.contains("ship-card")) {
+        el.classList.toggle("alert", isOpen(c));
+        el.querySelector(".ship-status").innerHTML = shipStatusHtml(c);
+        const sn = el.querySelector(".ship-note");
+        if (sn) sn.innerHTML = shipNoteHtml(c);
+      } else {
+        el.classList.toggle("missing", isOpen(c));
+        const act = el.querySelector(".act");
+        if (act) act.innerHTML = actionsHtml(c);
+        // Don't wipe what someone is typing when a sync comes in
+        const na = el.querySelector(".note-area");
+        if (na && noteEditing !== c.key) na.innerHTML = noteAreaHtml(c);
+      }
+    });
+  }
   if (missingOnly) renderMissingView();   // "Found it" here makes the card disappear
   updateMissingReport();
 }
@@ -850,9 +1429,22 @@ input.addEventListener("input", () => {
   if (!input.value.trim()) pastedHtml = "";
 });
 
+// Read the cards (text + pictures/links), remember them as "loaded", and sync with the Sheet.
+function loadCards(text, html) {
+  const parsed = parseText(text);
+  try { attachFromHtml(parsed.allCards, html); } catch (err) { /* no pictures/links, that's fine */ }
+  assignKeys(parsed.orders);
+  const m = matchList(parsed.orders);
+  loaded = {
+    orders: parsed.orders, cards: parsed.allCards, listNum: m ? String(m.n) : "",
+    byKey: new Map(parsed.allCards.map(c => [c.key, c]))
+  };
+  syncNow();
+  return parsed;
+}
+
 function readPaste() {
-  const parsed = parseText(input.value);
-  try { attachFromHtml(parsed.allCards, pastedHtml); } catch (err) { /* no pictures/links, that's fine */ }
+  const parsed = loadCards(input.value, pastedHtml);
   shownCards = [];
   return parsed;
 }
@@ -863,18 +1455,73 @@ document.getElementById("singlesBtn").addEventListener("click", () => {
   const { orders, allCards } = readPaste();
   renderSingles(orders, allCards);
 });
+document.getElementById("shipBtn").addEventListener("click", () => {
+  shipKind = null;   // fresh list: start from the automatic guess
+  renderShipping(readPaste().orders);
+});
 document.getElementById("clearBtn").addEventListener("click", () => {
   input.value = "";
   pastedHtml = "";
   document.getElementById("loadedMsg").style.display = "none";
-  missing = new Set();
+  localStatus.clear();
+  sidStatus.clear();   // changes not yet sent stay in the outbox and are still sent
   shownCards = [];
+  loaded = { orders: [], cards: [], byKey: new Map() };
+  shipOrders = [];   // holds buyer names/addresses: wipe them too
   document.getElementById("results").innerHTML = "";
   updateMissingReport();
 });
 document.getElementById("results").addEventListener("click", e => {
-  const btn = e.target.closest(".miss-btn");
-  if (btn) toggleMissing(btn.closest(".card"));
+  const kindBtn = e.target.closest(".ship-kind-toggle");
+  if (kindBtn) { shipKind = kindBtn.getAttribute("data-kind"); renderShipping(shipOrders); return; }
+  // Notes: open the box, save, clear, cancel
+  const noteBtn = e.target.closest("[data-note-edit], [data-note-save], [data-note-clear], [data-note-cancel]");
+  if (noteBtn) {
+    const cardEl = noteBtn.closest("[data-key]");
+    if (!cardEl) return;
+    const key = cardEl.getAttribute("data-key");
+    const c = loaded.byKey.get(key);
+    if (!c) return;
+    if (noteBtn.hasAttribute("data-note-edit")) {
+      const prev = loaded.byKey.get(noteEditing);
+      noteEditing = noteEditing === key ? "" : key;   // tapping Note again closes the box
+      repaint(prev && prev !== c ? [prev] : []);
+      document.querySelectorAll("#results [data-key]").forEach(el => {
+        if (el.getAttribute("data-key") !== key) return;
+        const na = el.querySelector(".note-area");
+        if (na) na.innerHTML = noteAreaHtml(c);
+      });
+      const box = cardEl.querySelector(".note-input");
+      if (box) box.focus();
+    } else if (noteBtn.hasAttribute("data-note-save")) {
+      setNote(key, cardEl.querySelector(".note-input").value);
+    } else if (noteBtn.hasAttribute("data-note-clear")) {
+      setNote(key, "");
+    } else {
+      noteEditing = "";
+      repaint([c]);
+    }
+    return;
+  }
+  // Box note: "Fixed, clear note"
+  const bwBtn = e.target.closest("[data-boxnote-clear]");
+  if (bwBtn) { clearBoxNote(bwBtn.getAttribute("data-boxnote-clear")); return; }
+  // Start / finish / undo pulling a list
+  const listBtn = e.target.closest("[data-list-status]");
+  if (listBtn) {
+    setListProgress(parseInt(listBtn.getAttribute("data-list-n"), 10), listBtn.getAttribute("data-list-status"));
+    return;
+  }
+  const btn = e.target.closest(".miss-btn[data-act], .ship-act[data-act]");
+  if (btn) {
+    const cardEl = btn.closest("[data-key]");
+    if (!cardEl) return;
+    const key = cardEl.getAttribute("data-key"), act = btn.getAttribute("data-act");
+    const c = loaded.byKey.get(key);
+    if (act === "Found" && c && c.box && c.name) openFoundPrompt(key);   // optional "where was it?"
+    else setStatus(key, act);
+    return;
+  }
   const viewBtn = e.target.closest(".view-toggle");
   if (viewBtn) {
     setMissingOnly(!missingOnly);
@@ -882,6 +1529,574 @@ document.getElementById("results").addEventListener("click", e => {
   }
 });
 document.getElementById("copyMissingBtn").addEventListener("click", copyMissing);
+
+// ---------- Box notes: "Can also be found at ..." for a consignor + box ----------
+// Typed by whoever tapped "Found it" (never filled in automatically). Shared through the
+// Sheet; kept in page memory only. Matched by BOTH consignor and box (box codes repeat).
+let boxNotes = [];        // { id, row, consignor, box, foundIn, addedBy }
+let boxLocalSeq = 0;
+let boxTouched = 0;       // when this tablet last added/cleared one
+let foundKey = "";        // card waiting on the "Where did you find it?" prompt
+
+function boxNoteKey(consignor, box) {
+  const norm = v => String(v || "").replace(/\s+/g, " ").trim().toLowerCase();
+  return norm(consignor) + "|" + norm(box);
+}
+function boxNotesFor(consignor, box) {
+  const k = boxNoteKey(consignor, box);
+  return boxNotes.filter(n => boxNoteKey(n.consignor, n.box) === k);
+}
+function boxWarnSlot(c, cls) {
+  if (!c.box || !c.name) return "";
+  return `<div class="box-warn-slot ${cls}" data-consignor="${esc(c.name)}" data-box="${esc(c.box)}">${boxWarnHtml(c.name, c.box)}</div>`;
+}
+function boxWarnHtml(consignor, box) {
+  const list = boxNotesFor(consignor, box);
+  if (!list.length) return "";
+  return `<div class="box-warn">` + list.map(n => `<div class="bw-row"><span class="bw-text">&#9888;&#65039; Can also be found at: <b>${esc(n.foundIn)}</b></span>
+    <button class="bw-clear" type="button" data-boxnote-clear="${esc(n.id)}">Fixed, clear note</button></div>`).join("") + `</div>`;
+}
+function refreshBoxWarnings() {
+  document.querySelectorAll("#results .box-warn-slot").forEach(el => {
+    el.innerHTML = boxWarnHtml(el.getAttribute("data-consignor"), el.getAttribute("data-box"));
+  });
+}
+
+function addBoxNote(c, where) {
+  where = String(where || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!where || !c.box || !c.name) return;
+  const dup = boxNotesFor(c.name, c.box).some(n => n.foundIn.toLowerCase() === where.toLowerCase());
+  if (!dup) {
+    boxNotes.push({ id: "l" + (++boxLocalSeq), row: 0, consignor: c.name, box: c.box, foundIn: where, addedBy: team.name });
+    boxTouched = Date.now();
+    if (team.pass) queueSend("boxnote|add|" + boxLocalSeq, {
+      action: "addBoxNote", consignor: c.name, box: c.box, foundIn: where,
+      title: c.title === "(no title found)" ? "" : c.title, addedBy: team.name
+    }, "boxnote");
+  }
+  refreshBoxWarnings();
+}
+function clearBoxNote(id) {
+  const n = boxNotes.find(x => x.id === id);
+  if (!n) return;
+  if (!confirm(`Clear the note "Can also be found at: ${n.foundIn}" for ${n.consignor} box ${n.box}${team.pass ? " for everyone" : ""}?`)) return;
+  boxNotes = boxNotes.filter(x => x !== n);
+  boxTouched = Date.now();
+  if (team.pass) queueSend("boxnote|clear|" + id, {
+    action: "clearBoxNote", row: n.row, consignor: n.consignor, box: n.box, foundIn: n.foundIn, clearedBy: team.name
+  }, "boxnote");
+  refreshBoxWarnings();
+}
+
+// The Sheet's list wins, unless this tablet has an add/clear that hasn't reached it yet.
+async function syncBoxNotes() {
+  if (!team.pass) return;
+  const startedAt = Date.now();
+  let r;
+  try { r = await callSheet({ action: "getBoxNotes" }); }
+  catch (err) { return; }   // offline: keep what we have
+  if (!r.ok) {
+    if (isAuthError(r.error)) { syncState = "auth"; syncError = r.error; showSync(); }
+    return;
+  }
+  if ([...pendingSids()].some(k => k.startsWith("boxnote|")) || boxTouched >= startedAt) return;
+  const fresh = (r.notes || []).filter(n => n && n.consignor && n.box && n.foundIn).map(n => ({
+    id: "r" + n.row, row: n.row, consignor: String(n.consignor), box: String(n.box),
+    foundIn: String(n.foundIn), addedBy: String(n.addedBy || "")
+  }));
+  if (JSON.stringify(fresh) !== JSON.stringify(boxNotes)) { boxNotes = fresh; refreshBoxWarnings(); }
+}
+
+// "Where did you find it?" (optional) after tapping Found it
+function openFoundPrompt(key) {
+  const c = loaded.byKey.get(key);
+  if (!c) return;
+  foundKey = key;
+  document.getElementById("foundSub").textContent =
+    `Optional. The next person pulling ${c.name} box ${c.box} will see where else to look.`;
+  const input = document.getElementById("foundInput");
+  input.value = "";
+  document.getElementById("foundPrompt").hidden = false;
+  input.focus();
+}
+function closeFoundPrompt(save) {
+  const key = foundKey;
+  foundKey = "";
+  document.getElementById("foundPrompt").hidden = true;
+  const c = loaded.byKey.get(key);
+  if (!c) return;
+  const where = save ? document.getElementById("foundInput").value : "";
+  setStatus(key, "Found");
+  if (where.trim()) addBoxNote(c, where);
+}
+document.getElementById("foundSave").addEventListener("click", () => closeFoundPrompt(true));
+document.getElementById("foundSkip").addEventListener("click", () => closeFoundPrompt(false));
+document.getElementById("foundInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); closeFoundPrompt(true); }
+});
+
+// ---------- Team sync with the shared Google Sheet ----------
+// Only card info is ever sent (order #, eBay item #, title, consignor, box, spot, FP, price,
+// list #) plus who reported it. Buyer names and addresses never leave the page.
+// The passcode is typed in on each tablet and kept on that tablet only.
+
+const SHEET_URL = "https://script.google.com/macros/s/AKfycbxhkUCJX52cajy9KT_dk80X32t9cmQWDF0aQmWD4DAFQpDs3BYmgjTU6mDc-4MsKHoD/exec";
+const PASS_KEY = "lotListSorter.teamPasscode";
+const NAME_KEY = "lotListSorter.teamName";
+const SYNC_EVERY_MS = 30000;
+
+let team = { pass: "", name: "" };
+try {
+  team.pass = localStorage.getItem(PASS_KEY) || "";
+  team.name = localStorage.getItem(NAME_KEY) || "";
+} catch (e) { /* this device won't let the page save: settings last until it's closed */ }
+
+let outbox = [];            // changes waiting to reach the Sheet, sent in order
+let touched = new Map();    // sid -> when this tablet last changed it
+let sending = false, listing = false;
+let retryTimer = null, retryDelay = 5000;
+let syncState = "";         // "", "ok", "retry", "auth", "error"
+let syncError = "";
+
+function pendingSids() { return new Set(outbox.map(o => o.sid)); }
+
+function reportBody(c, status) {
+  return {
+    action: "report", status, listNum: loaded.listNum || "", orderNum: c.orderNum, itemId: c.itemId,
+    title: c.title === "(no title found)" ? "" : c.title, consignor: c.name, box: c.box || "",
+    spot: c.spot || "", fp: !!c.fp, price: c.price || "", reportedBy: team.name
+  };
+}
+function updateBody(c, status) {
+  return { action: "update", status, orderNum: c.orderNum, itemId: c.itemId, updatedBy: team.name };
+}
+
+// One request to the web app. text/plain body = no CORS preflight. Never sends cookies.
+async function callSheet(body) {
+  const res = await fetch(SHEET_URL, {
+    method: "POST", credentials: "omit", cache: "no-store", redirect: "follow",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(Object.assign({ passcode: team.pass }, body))
+  });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+
+function isAuthError(msg) { return /passcode/i.test(msg || ""); }
+
+// sid: what this change is about (a card, a card's note, the lists...). card: the card to
+// redraw once it has reached the Sheet (to clear "Not synced yet").
+function queueSend(sid, body, card) {
+  outbox.push({ sid, body, card: card || sid });
+  showSync();
+  flushOutbox();
+}
+
+// Send waiting changes one by one. On a network problem, stop and retry later; nothing is dropped.
+async function flushOutbox() {
+  if (sending || !outbox.length || !team.pass) { showSync(); return; }
+  sending = true;
+  let repaintSids = new Set();
+  try {
+    while (outbox.length) {
+      const item = outbox[0];
+      let r;
+      try { r = await callSheet(item.body); }
+      catch (err) { scheduleRetry(); return; }                 // offline / blip: keep it, retry
+      if (!r.ok && isAuthError(r.error)) { syncState = "auth"; syncError = r.error; return; }
+      if (!r.ok && /busy/i.test(r.error || "")) { scheduleRetry(); return; }
+      outbox.shift();
+      repaintSids.add(item.card);
+      if (!r.ok) { syncState = "error"; syncError = r.error || "The Sheet refused a change."; }
+      else if (syncState !== "error") syncState = "ok";
+    }
+    retryDelay = 5000;
+  } finally {
+    sending = false;
+    repaint(loaded.cards.filter(c => repaintSids.has(c.sid)));
+    showSync();
+  }
+}
+
+function scheduleRetry() {
+  syncState = "retry";
+  showSync();
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { retryTimer = null; syncNow(); }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 60000);
+}
+
+// Send waiting changes, get today's lists, then ask the Sheet for the status of every loaded card.
+async function syncNow() {
+  if (!team.pass) { showSync(); return; }
+  await flushOutbox();
+  await syncLists();
+  await syncBoxNotes();
+  const ids = [...new Set(loaded.cards.filter(c => c.sid).map(c => c.itemId))].slice(0, 500);
+  if (!ids.length || listing || outbox.length) return;
+  listing = true;
+  const startedAt = Date.now();
+  try {
+    const r = await callSheet({ action: "list", itemIds: ids });
+    if (!r.ok) {
+      if (isAuthError(r.error)) { syncState = "auth"; syncError = r.error; }
+      else { syncState = "error"; syncError = r.error || "The Sheet sent an error."; }
+      return;
+    }
+    // Latest row per card wins (rows come back in the order they were added)
+    const latest = new Map();
+    for (const row of r.rows || []) latest.set(row["eBay item #"] + "|" + row["Order #"], row.Status);
+    const pending = pendingSids();
+    const changed = [];
+    for (const c of loaded.cards) {
+      if (!c.sid || pending.has(c.sid) || (touched.get(c.sid) || 0) >= startedAt) continue;   // this tablet's newer tap wins
+      const st = latest.get(c.sid) || "";
+      if ((sidStatus.get(c.sid) || "") !== st) {
+        if (st) sidStatus.set(c.sid, st); else sidStatus.delete(c.sid);
+        changed.push(c);
+      }
+    }
+    // Notes for the same cards
+    const rn = await callSheet({ action: "getNotes", itemIds: ids });
+    if (rn.ok) {
+      const notes = new Map();
+      for (const n of rn.notes || []) notes.set(n.itemId + "|" + n.orderNum, { note: n.note, by: n.addedBy || "" });
+      const pendingNow = pendingSids();
+      for (const c of loaded.cards) {
+        const nk = NOTE_PREFIX + c.sid;
+        if (!c.sid || pendingNow.has(nk) || (touched.get(nk) || 0) >= startedAt) continue;   // this tablet's newer edit wins
+        const was = noteBySid.get(c.sid), now = notes.get(c.sid);
+        if (JSON.stringify(was || null) !== JSON.stringify(now || null)) {
+          if (now) noteBySid.set(c.sid, now); else noteBySid.delete(c.sid);
+          if (!changed.includes(c)) changed.push(c);
+        }
+      }
+    } else if (isAuthError(rn.error)) { syncState = "auth"; syncError = rn.error; return; }
+    else { syncState = "error"; syncError = rn.error || "The Sheet sent an error."; }
+    if (rn.ok) { syncState = "ok"; syncError = ""; }
+    retryDelay = 5000;
+    if (changed.length) repaint(changed);
+  } catch (err) {
+    scheduleRetry();
+  } finally {
+    listing = false;
+    showSync();
+  }
+}
+
+function showSync() {
+  const el = document.getElementById("syncState");
+  let cls, text;
+  if (!team.pass) { cls = "off"; text = "Not connected"; }
+  else if (syncState === "auth") { cls = "bad"; text = "Not connected: wrong passcode"; }
+  else if (syncState === "retry" || (outbox.length && !sending)) { cls = "warn"; text = "Not synced, will retry"; }
+  else if (syncState === "error") { cls = "warn"; text = "Sync problem: " + syncError; }
+  else if (syncState === "ok" && !outbox.length) { cls = "ok"; text = "Synced ✓"; }
+  else { cls = "off"; text = "Connecting…"; }
+  el.className = cls;
+  el.textContent = text + (outbox.length ? ` (${outbox.length} waiting)` : "");
+}
+
+document.getElementById("refreshBtn").addEventListener("click", () => {
+  if (syncState === "error") { syncState = ""; syncError = ""; }
+  clearTimeout(retryTimer); retryTimer = null; retryDelay = 5000;
+  if (!team.pass) { document.getElementById("teamBox").open = true; showSync(); return; }
+  showSync();
+  syncNow().then(() => { if (!loaded.cards.length) checkConnection(); });
+});
+
+// Is the passcode right? (used when settings are saved, and on Refresh with nothing loaded)
+async function checkConnection() {
+  try {
+    const r = await callSheet({ action: "ping" });
+    if (r.ok) { syncState = "ok"; syncError = ""; }
+    else if (isAuthError(r.error)) { syncState = "auth"; syncError = r.error; }
+    else { syncState = "error"; syncError = r.error || "The Sheet sent an error."; }
+  } catch (err) {
+    syncState = "retry";
+  }
+  showSync();
+  return syncState;
+}
+
+document.getElementById("teamPass").value = team.pass;
+document.getElementById("teamName").value = team.name;
+document.getElementById("teamBox").open = !team.pass || !team.name;
+document.getElementById("saveTeamBtn").addEventListener("click", async () => {
+  const pass = document.getElementById("teamPass").value.trim();
+  const name = document.getElementById("teamName").value.replace(/\s+/g, " ").trim().slice(0, 60);
+  const msg = document.getElementById("teamMsg");
+  if (!pass || !name) { msg.style.color = "#8a4b00"; msg.textContent = "Enter both the team passcode and your name."; return; }
+  team = { pass, name };
+  let stored = true;
+  try { localStorage.setItem(PASS_KEY, pass); localStorage.setItem(NAME_KEY, name); } catch (e) { stored = false; }
+  syncState = ""; syncError = "";
+  msg.style.color = "#37474f"; msg.textContent = "Checking…";
+  const st = await checkConnection();
+  if (st === "ok") {
+    msg.style.color = "#2e7d32";
+    msg.textContent = "Connected." + (stored ? "" : " This device won't let the page save, so you'll need to enter these again after closing it.");
+    document.getElementById("teamBox").open = false;
+    syncNow();
+  } else if (st === "auth") {
+    msg.style.color = "#b71c1c"; msg.textContent = "Wrong passcode. Check it and save again.";
+  } else {
+    msg.style.color = "#8a4b00"; msg.textContent = "Saved, but the Sheet can't be reached right now. It will keep trying.";
+    syncNow();
+  }
+});
+
+setInterval(syncNow, SYNC_EVERY_MS);
+window.addEventListener("online", () => { retryDelay = 5000; syncNow(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncNow(); });
+// Warn before closing the page while changes are still waiting to be sent
+window.addEventListener("beforeunload", e => {
+  if (outbox.length) { e.preventDefault(); e.returnValue = ""; }
+});
+showSync();
+
+// ---------- Today's lists ----------
+// Saved on this device ONLY: list numbers and their eBay links, and only until
+// midnight local time. Never card, consignor or buyer info.
+
+const LISTS_KEY = "lotListSorter.todaysLists";
+const ORDER_NUM_RE = /^\d{2}-\d{5}-\d{5}$/;
+
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+// Only eBay "Get labels in bulk" links are accepted. Returns the order numbers, or null.
+function ordersFromLink(link) {
+  let u;
+  try { u = new URL(link); } catch (e) { return null; }
+  if (u.protocol !== "https:" || u.hostname !== "www.ebay.com" || u.pathname.replace(/\/+$/, "") !== "/ship/bulk") return null;
+  const nums = (u.searchParams.get("t") || "").split(",").map(s => s.trim()).filter(s => ORDER_NUM_RE.test(s));
+  return nums.length ? nums : null;
+}
+
+// "List 3: https://..." lines -> [{ n: 3, url }]. Lines with nothing after the colon are skipped.
+function parseLists(text) {
+  const byN = {};
+  let skipped = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const m = raw.trim().match(/^list\s*#?\s*(\d+)\s*:\s*(\S*)/i);
+    if (!m) continue;
+    if (!m[2]) continue;                       // empty list
+    const nums = ordersFromLink(m[2]);
+    if (!nums) { skipped++; continue; }
+    byN[m[1]] = { n: parseInt(m[1], 10), url: "https://www.ebay.com/ship/bulk?t=" + nums.join(",") };
+  }
+  const lists = Object.values(byN).sort((a, b) => a.n - b.n);
+  return { lists, skipped };
+}
+
+let memLists = [];   // used if this device won't let us save
+let memListsDay = todayStr();
+
+function loadLists() {
+  try {
+    const raw = localStorage.getItem(LISTS_KEY);
+    if (!raw) return memLists;
+    const saved = JSON.parse(raw);
+    if (!saved || saved.day !== todayStr() || !Array.isArray(saved.lists)) {   // after midnight: gone
+      localStorage.removeItem(LISTS_KEY);
+      memLists = [];
+      return [];
+    }
+    // Re-check everything read back, keep only list number + link
+    return saved.lists
+      .filter(l => l && Number.isInteger(l.n) && typeof l.url === "string" && ordersFromLink(l.url))
+      .map(l => ({ n: l.n, url: l.url }));
+  } catch (e) {
+    return memLists;
+  }
+}
+
+function saveLists(lists) {
+  memLists = lists;
+  memListsDay = todayStr();
+  try { localStorage.setItem(LISTS_KEY, JSON.stringify({ day: todayStr(), lists })); return true; }
+  catch (e) { return false; }
+}
+
+function clearLists() {
+  memLists = [];
+  try { localStorage.removeItem(LISTS_KEY); } catch (e) { /* nothing saved */ }
+}
+
+function currentLists() {
+  if (memListsDay !== todayStr()) { memLists = []; memListsDay = todayStr(); }   // page left open past midnight
+  return loadLists();
+}
+
+// Pulling progress per list, shared through the Sheet (kept in memory only, never saved on the tablet)
+const listProgress = new Map();   // list # -> { status: "Pulling" | "Done", puller }
+const LIST_STATUS_PREFIX = "liststatus|";
+
+function renderListButtons(setOpen) {
+  const lists = currentLists();
+  document.getElementById("listButtons").innerHTML = lists.map(l => {
+    const count = ordersFromLink(l.url).length;
+    const p = listProgress.get(l.n);
+    const cls = p && p.status === "Pulling" ? " ls-pulling" : p && p.status === "Done" ? " ls-done" : "";
+    const who = p && p.status === "Pulling" ? "Pulling: " + esc(p.puller || "someone")
+              : p && p.status === "Done" ? "&#10003; Done: " + esc(p.puller || "someone") : "Not started";
+    return `<a class="list-btn${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">List ${l.n} (${count} order${count === 1 ? "" : "s"})<small>${who}</small></a>`;
+  }).join("");
+  // Open the paste box when there is nothing saved yet
+  if (setOpen || !lists.length) document.getElementById("todayBox").open = lists.length === 0;
+}
+
+// Which saved list do the loaded orders belong to? Uses only the order numbers
+// found in the loaded page (so the existing bookmarks keep working).
+function matchList(orders) {
+  const loaded = new Set(orders.map(o => o.num).filter(Boolean));
+  if (!loaded.size) return null;
+  let best = null;
+  for (const l of currentLists()) {
+    const nums = ordersFromLink(l.url);
+    const hit = nums.filter(n => loaded.has(n)).length;
+    if (!best || hit > best.hit || (hit === best.hit && nums.length < best.size)) best = { n: l.n, hit, size: nums.length };
+  }
+  if (!best || best.hit * 2 <= loaded.size) return null;   // most of the loaded orders must be on the list
+  best.exact = best.hit === best.size && loaded.size === best.size;
+  return best;
+}
+
+// The banner sits in its own box so it can be updated when the shared lists arrive later.
+function listBannerHtml(orders) {
+  return `<div id="listBanner">${listBannerInner(orders)}</div>`;
+}
+function listBannerInner(orders) {
+  const m = matchList(orders);
+  if (!m) return "";
+  const p = listProgress.get(m.n);
+  const st = p ? p.status : "";
+  const undo = `<button class="list-undo" type="button" data-list-n="${m.n}" data-list-status="">Undo</button>`;
+  let ctl;
+  if (st === "Pulling") {
+    ctl = `<div class="list-ctl"><button class="list-go finish" type="button" data-list-n="${m.n}" data-list-status="Done">Finished List ${m.n}</button>
+      <span class="list-who">Pulling: ${esc(p.puller || "someone")}</span>${undo}</div>`;
+  } else if (st === "Done") {
+    ctl = `<div class="list-ctl"><span class="list-done">&#10003; List ${m.n} done${p.puller ? " by " + esc(p.puller) : ""}</span>${undo}</div>`;
+  } else {
+    ctl = `<div class="list-ctl"><button class="list-go" type="button" data-list-n="${m.n}" data-list-status="Pulling">Start pulling List ${m.n}</button></div>`;
+  }
+  const cls = st === "Pulling" ? " ls-pulling" : st === "Done" ? " ls-done" : "";
+  return `<div class="list-banner${cls}">LIST ${m.n}${m.exact ? "" : ` <small>(${m.hit} of ${m.size} orders)</small>`}${ctl}</div>`;
+}
+
+// Start / Finished / Undo. "" = back to not started.
+function setListProgress(n, status) {
+  if (!Number.isInteger(n) || !["", "Pulling", "Done"].includes(status)) return;
+  if (status) listProgress.set(n, { status, puller: team.name }); else listProgress.delete(n);
+  touched.set(LIST_STATUS_PREFIX + n, Date.now());
+  if (team.pass) queueSend(LIST_STATUS_PREFIX + n, { action: "setListStatus", listNum: n, status, puller: team.name });
+  listsChanged();
+}
+
+// The lists changed: redraw the List buttons, the LIST banner, and the list # sent with reports.
+function listsChanged() {
+  renderListButtons();
+  const m = matchList(loaded.orders);
+  loaded.listNum = m ? String(m.n) : "";
+  const slot = document.getElementById("listBanner");
+  if (slot) slot.innerHTML = listBannerInner(loaded.orders);
+}
+
+// ----- Shared through the Sheet: one person saves, every tablet gets them -----
+// The Sheet's lists win whenever it can be reached. The copy on this tablet is the backup.
+// While this tablet's own save/clear is still waiting to be sent, it is not overwritten.
+const LISTS_SID = "__lists__";
+
+async function syncLists() {
+  if (!team.pass || pendingSids().has(LISTS_SID)) return;
+  const startedAt = Date.now();
+  let r;
+  try { r = await callSheet({ action: "getLists" }); }
+  catch (err) { return; }   // offline: keep the local copy; the card sync shows the status
+  if (!r.ok) {
+    if (isAuthError(r.error)) { syncState = "auth"; syncError = r.error; showSync(); }
+    return;
+  }
+  if (pendingSids().has(LISTS_SID)) return;   // a save/clear was tapped while we were asking
+  if (syncState !== "error" && syncState !== "auth") syncState = "ok";
+  showSync();
+  const good = (r.lists || []).filter(l => Number.isInteger(l.n) && typeof l.url === "string" && ordersFromLink(l.url));
+  const fresh = good.map(l => ({ n: l.n, url: l.url }));
+  let changed = false;
+  if (JSON.stringify(fresh) !== JSON.stringify(currentLists())) {
+    if (fresh.length) saveLists(fresh); else clearLists();
+    changed = true;
+  }
+  // Pulling progress: the Sheet wins, except where this tablet just tapped and it isn't sent yet
+  const pending = pendingSids();
+  const seen = new Set();
+  for (const l of good) {
+    seen.add(l.n);
+    const k = LIST_STATUS_PREFIX + l.n;
+    if (pending.has(k) || (touched.get(k) || 0) >= startedAt) continue;
+    const now = l.status === "Pulling" || l.status === "Done" ? { status: l.status, puller: String(l.puller || "") } : null;
+    if (JSON.stringify(listProgress.get(l.n) || null) !== JSON.stringify(now)) {
+      if (now) listProgress.set(l.n, now); else listProgress.delete(l.n);
+      changed = true;
+    }
+  }
+  for (const n of [...listProgress.keys()]) {
+    if (!seen.has(n) && !pending.has(LIST_STATUS_PREFIX + n)) { listProgress.delete(n); changed = true; }
+  }
+  if (changed) listsChanged();
+}
+
+function shareLists(lists) {
+  if (!team.pass) return false;
+  queueSend(LISTS_SID, { action: "saveLists", lists: lists.map(l => ({ n: l.n, url: l.url })), savedBy: team.name });
+  return true;
+}
+
+document.getElementById("saveListsBtn").addEventListener("click", () => {
+  const box = document.getElementById("listsInput");
+  const msg = document.getElementById("listsMsg");
+  const { lists, skipped } = parseLists(box.value);
+  if (!lists.length) {
+    msg.className = "warn";
+    msg.textContent = 'No lists found. Paste lines like "List 1: https://www.ebay.com/ship/bulk?t=..."';
+    return;
+  }
+  const stored = saveLists(lists);
+  const shared = shareLists(lists);
+  box.value = "";
+  listsChanged();
+  msg.className = shared && stored && !skipped ? "" : "warn";
+  msg.textContent = `Saved ${lists.length} list${lists.length === 1 ? "" : "s"} for today.`
+    + (shared ? " Sharing with every tablet (see the sync status at the top)." : " On this tablet only: enter the team passcode in Team settings to share them.")
+    + (skipped ? ` Skipped ${skipped} line${skipped === 1 ? "" : "s"} without a valid eBay link.` : "")
+    + (stored ? "" : " This device won't let the page save a backup copy.");
+  document.getElementById("todayBox").open = true;   // keep the message visible
+});
+document.getElementById("clearListsBtn").addEventListener("click", () => {
+  const forEveryone = !!team.pass;
+  if (forEveryone && !confirm("Clear today's lists for everyone?")) return;
+  clearLists();
+  listProgress.clear();
+  if (forEveryone) shareLists([]);
+  listsChanged();
+  document.getElementById("listsMsg").className = "";
+  document.getElementById("listsMsg").textContent = forEveryone ? "Lists cleared for everyone." : "Lists cleared on this tablet.";
+});
+
+renderListButtons(true);
+if (team.pass) syncNow();   // get today's lists (and connect) as soon as the page opens
+// At midnight (or when the tablet wakes up after midnight) the lists disappear.
+function scheduleMidnight() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+  setTimeout(() => { listProgress.clear(); listsChanged(); scheduleMidnight(); }, next - now);
+}
+scheduleMidnight();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) renderListButtons(); });
 
 // ---------- One-tap eBay bookmarklet ----------
 // The bookmarklet opens this page from eBay's "Get labels in bulk" page.
@@ -895,12 +2110,12 @@ window.addEventListener("message", e => {
   if (!d || typeof d.t !== "string" || typeof d.h !== "string") return;
   input.value = d.t;
   pastedHtml = d.h;
-  const n = parseText(d.t).allCards.length;
+  const n = loadCards(d.t, d.h).allCards.length;   // also starts syncing Missing cards and notes
   const msg = document.getElementById("loadedMsg");
   msg.style.display = "block";
   msg.classList.toggle("warn", n === 0);
   msg.textContent = n
-    ? `Loaded ${n} card${n === 1 ? "" : "s"} from eBay. Tap Lot Lists or Singles.`
+    ? `Loaded ${n} card${n === 1 ? "" : "s"} from eBay. Tap Lot Lists, Singles or Shipping.`
     : "Got the eBay page, but found no cards on it. Wait for the list to finish loading on eBay, then tap the bookmark again.";
 });
 
@@ -928,7 +2143,7 @@ function closeOverlay() {
 }
 
 document.getElementById("results").addEventListener("click", e => {
-  const thumb = e.target.closest(".thumb");
+  const thumb = e.target.closest(".thumb, .ship-pic");
   if (thumb) openOverlay(thumb);
 });
 overlay.addEventListener("click", closeOverlay);
